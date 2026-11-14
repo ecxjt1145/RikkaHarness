@@ -1,87 +1,73 @@
-# RikkaHarness (Beta)
+# RikkaHarness（Beta）
 
-RikkaHarness is an experimental Android LLM chat client forked from
-[RikkaHub](https://github.com/rikkahub/rikkahub), based on the RikkaHub 3.1.1 codebase.
+RikkaHarness 是一个基于 [RikkaHub](https://github.com/rikkahub/rikkahub) 3.1.1 代码库修改的实验性
+Android LLM 聊天客户端。
 
-> **Beta status:** this build is for testing and early feedback. APIs, data formats, MCP
-> behavior, workspace behavior and UI may change between beta builds.
+> **Beta 状态：** 当前版本用于测试和早期反馈。MCP、工作区、数据格式和 UI 在后续
+> Beta 版本中仍可能变化。
 >
-> **Not affiliated with the RikkaHub project.** Please report RikkaHarness issues here,
-> not to the upstream maintainers.
+> **本项目与 RikkaHub 上游项目无隶属关系。** 请在本仓库反馈 RikkaHarness 的问题，
+> 不要打扰上游维护者。
 
-## Features
+## 功能
 
-- Multiple LLM providers and per-conversation model selection
-- MCP servers over Streamable HTTP, SSE and stdio
-- Three-state MCP exposure: disabled / hidden / exposed
-- Diffusion mode for hidden MCP tools and skills
-- Skills, prompt injections, lorebooks and quick messages
-- Local workspaces:
-  - PRoot Rootfs without root
-  - chroot Rootfs with root and bind mounts for Android paths
-- Shared Android storage access for workspace files
-- Conversation backup and restore
-- Local terminal, file browser and workspace file editor
+- 多 LLM 供应商、按会话选择模型
+- Streamable HTTP / SSE / stdio MCP Server
+- MCP 三态管理：关闭 / 隐藏 / 开放
+- 扩散模式：按需发现和调用隐藏的 MCP 工具与 Skill
+- Skill、提示词注入、Lorebook、快捷消息
+- 本地工作区：
+  - PRoot Rootfs，无需 root
+  - chroot Rootfs，需要 root，可绑定挂载安卓路径
+- 共享安卓存储文件访问
+- 会话备份与恢复
+- 本地终端、文件浏览器和工作区文件编辑器
 
-## Requirements
+## 环境要求
 
-- Android 8.0 or newer
-- PRoot workspaces do not require root
-- chroot workspaces require root (KernelSU/Magisk or a compatible root manager)
-- `MANAGE_EXTERNAL_STORAGE` is used for Android shared-storage workspaces
+- Android 8.0 及以上
+- PRoot 工作区不需要 root
+- chroot 工作区需要 root（KernelSU / Magisk 等）
+- 共享存储工作区需要 `MANAGE_EXTERNAL_STORAGE` 权限
 
-## Beta warnings
+## Beta 注意事项
 
-- Do not use chroot/root features on a primary device unless you understand the risks.
-- MCP servers, scripts and workspace commands can modify files and execute code.
-- Review tool permissions and approval settings before enabling tools for an assistant.
-- Back up important conversations and workspace data before upgrading.
+- 不要在主力设备上随意使用 chroot/root 功能。
+- MCP Server、脚本和工作区命令都可能修改文件或执行代码。
+- 启用工具前请检查工具审批和权限设置。
+- 升级前请备份重要会话和工作区数据。
 
-## Download
+## 下载
 
-Builds are published under GitHub Releases. Only install APKs from the release page of
-this repository.
+版本发布在本仓库的 GitHub Releases 页面。只安装本仓库 Release 页面提供的 APK。
 
-## Build
+## 构建
 
 ```bash
 ./gradlew :app:assembleGithubDebug
-# or
+# 或
 ./gradlew :app:assembleGithubRelease
 ```
 
-Create `local.properties` from `local.properties.example` and set your Android SDK path.
-For a public release, configure your own release keystore in `local.properties`; do not
-commit it.
+复制 `local.properties.example` 为 `local.properties`，填入 Android SDK 路径。
+正式发布前请配置自己的 release keystore，且不要提交到仓库。
 
-The checked-in `app/google-services.json` is a non-production build placeholder. Replace
-it with your own Firebase configuration or remove the Firebase services before a public
-release.
+当前 `app/google-services.json` 是构建占位配置，公开版本发布前请替换成自己的
+Firebase 配置，或移除 Firebase 服务。
 
-## Project layout
+## 隐私
 
-- `app/` — Android application and UI
-- `ai/` — model/provider abstractions
-- `workspace/` — PRoot/chroot workspace implementation
-- `web-ui/` — web UI build sources
-- `mcp`-related code lives under `app/src/main/java/me/rerere/rikkahub/data/ai/mcp`
+RikkaHarness 没有自建账号服务。会话和 API Key 默认保存在本机；只有你主动配置
+远程供应商、MCP Server、备份目标或 Web Server 时才会联网。请自行审查第三方服务
+的隐私政策。
 
-## Privacy
+## 许可证与归属
 
-RikkaHarness does not include a hosted account service. Conversations and API keys are
-stored locally unless you explicitly configure a remote provider, MCP server, backup
-target or web server. Review the permissions of any third-party provider or MCP server
-you connect.
+本项目使用 **GNU Affero General Public License v3.0**。它基于 RikkaHub 修改而来，
+包含 RikkaHarness 贡献者的修改。详见 [LICENSE](LICENSE) 和 [NOTICE.md](NOTICE.md)。
 
-## License and attribution
+本项目与 RikkaHub 上游项目无隶属关系。
 
-RikkaHarness is distributed under the **GNU Affero General Public License v3.0**.
-It is based on RikkaHub and contains modifications by the RikkaHarness contributors.
-See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md) for details.
+## 文档声明
 
-This project is not endorsed by or affiliated with the upstream RikkaHub project.
-
-## Documentation disclosure
-
-README, user guide and release notes were drafted with AI assistance and reviewed by the
-maintainers. See [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
+README、用户指南和发布说明由 AI 协助生成，维护者已整理。详见 [AI_DISCLOSURE.md](AI_DISCLOSURE.md)。
