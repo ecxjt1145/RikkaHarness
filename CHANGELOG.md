@@ -2,7 +2,7 @@
 
 ## 3.2.0-beta.1
 
-First RikkaHarness beta release.
+First RikkaHarness beta release, based on upstream RikkaHub 3.1.1.
 
 ### Added
 

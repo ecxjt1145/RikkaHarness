@@ -2,6 +2,8 @@
 
 First public beta of RikkaHarness, an experimental fork of RikkaHub.
 
+Based on the upstream **RikkaHub 3.1.1** codebase.
+
 ## Highlights
 
 - MCP server and tool tri-state management: Off / Hidden / Exposed

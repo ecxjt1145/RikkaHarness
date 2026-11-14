@@ -1,6 +1,6 @@
 # RikkaHarness（Beta）
 
-RikkaHarness 是一个基于 [RikkaHub](https://github.com/rikkahub/rikkahub) 修改的实验性
+RikkaHarness 是一个基于 [RikkaHub](https://github.com/rikkahub/rikkahub) 3.1.1 代码库修改的实验性
 Android LLM 聊天客户端。
 
 > **Beta 状态：** 当前版本用于测试和早期反馈。MCP、工作区、数据格式和 UI 在后续

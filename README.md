@@ -1,7 +1,7 @@
 # RikkaHarness (Beta)
 
 RikkaHarness is an experimental Android LLM chat client forked from
-[RikkaHub](https://github.com/rikkahub/rikkahub).
+[RikkaHub](https://github.com/rikkahub/rikkahub), based on the RikkaHub 3.1.1 codebase.
 
 > **Beta status:** this build is for testing and early feedback. APIs, data formats, MCP
 > behavior, workspace behavior and UI may change between beta builds.
