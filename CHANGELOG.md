@@ -1,8 +1,14 @@
 # Changelog
 
+## 3.2.0-beta.2
+
+- Fix restored user/assistant avatars and chat backgrounds pointing to the old
+  application package path
+- Repair legacy upload file URIs on app startup and during backup restore
+
 ## 3.2.0-beta.1
 
-First RikkaHarness beta release, based on upstream RikkaHub 3.1.1.
+First RikkaHarness beta release.
 
 ### Added
 

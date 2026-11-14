@@ -30,6 +30,7 @@ import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.model.repairUploadFileUris
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
@@ -85,6 +86,15 @@ class RikkaHubApp : Application() {
         // 让已启用的 MCP 服务器在应用启动时就开始连接，而不是等聊天页/MCP 页第一次注入。
         runCatching { GlobalContext.get().get<McpManager>() }
             .onFailure { Log.e(TAG, "Failed to initialize MCP manager", it) }
+
+        // 修复旧包名/旧设备备份留下的 Avatar/背景 file URI。
+        runCatching {
+            val settingsStore = GlobalContext.get().get<SettingsStore>()
+            val appScope = GlobalContext.get().get<AppScope>()
+            appScope.launch {
+                settingsStore.update { it.repairUploadFileUris(filesDir) }
+            }
+        }.onFailure { Log.e(TAG, "Failed to repair settings file URIs", it) }
         this.createNotificationChannel()
 
         // set cursor window size to 32MB

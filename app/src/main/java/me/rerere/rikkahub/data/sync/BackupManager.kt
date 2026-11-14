@@ -27,6 +27,7 @@ import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.MediaCreationFiles
 import me.rerere.rikkahub.data.model.Avatar
+import me.rerere.rikkahub.data.model.repairUploadFileUris
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
@@ -320,12 +321,61 @@ class BackupManager(
         /** Must finish before Koin, Room, SettingsStore or any background consumers are initialized. */
         suspend fun applyPendingRestore(context: Context, json: Json): Boolean = withContext(Dispatchers.IO) {
             pendingRestore(context).apply { settingsJson ->
+                val settings = json.decodeFromString<Settings>(settingsJson)
                 SettingsStore.restoreBeforeInitialization(
                     context = context,
-                    settings = json.decodeFromString<Settings>(settingsJson),
+                    settings = settings.repairUploadFileUris(context.filesDir),
                     launchCount = json.launchCountOf(settingsJson),
                 )
             }
+        }
+
+        /**
+         * 备份里的 Avatar/背景保存的是原设备/原包名的绝对 file URI。
+         * 恢复后文件位于当前应用的 files/upload，必须把 URI 重写到当前路径，
+         * 否则存储管理能看到文件，但头像/背景读取不到。
+         */
+        private fun Settings.rewriteRestoredFileUris(context: Context): Settings {
+            val uploadDir = File(context.filesDir, FileFolders.UPLOAD).canonicalFile
+
+            fun rewrite(raw: String?): String? {
+                if (raw.isNullOrBlank()) return raw
+                val uri = runCatching { Uri.parse(raw) }.getOrNull()
+                val path = when {
+                    uri?.scheme == "file" -> uri.path
+                    raw.startsWith("/") -> raw
+                    else -> null
+                } ?: return raw
+
+                val relativeInUpload = path.substringAfter("/upload/", missingDelimiterValue = "")
+                val candidate = runCatching {
+                    if (relativeInUpload.isNotBlank()) {
+                        File(uploadDir, relativeInUpload).canonicalFile
+                    } else {
+                        File(uploadDir, File(path).name).canonicalFile
+                    }
+                }.getOrNull() ?: return raw
+
+                if (!candidate.path.startsWith(uploadDir.path + File.separator)) return raw
+                return if (candidate.isFile) Uri.fromFile(candidate).toString() else raw
+            }
+
+            fun rewriteAvatar(avatar: Avatar): Avatar = when (avatar) {
+                is Avatar.Image -> Avatar.Image(rewrite(avatar.url) ?: avatar.url)
+                else -> avatar
+            }
+
+            return copy(
+                displaySetting = displaySetting.copy(
+                    userAvatar = rewriteAvatar(displaySetting.userAvatar),
+                ),
+                assistants = assistants.map { assistant ->
+                    assistant.copy(
+                        avatar = rewriteAvatar(assistant.avatar),
+                        background = rewrite(assistant.background),
+                    )
+                },
+            )
         }
     }
 }
