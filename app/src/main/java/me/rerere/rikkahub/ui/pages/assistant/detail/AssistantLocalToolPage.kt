@@ -44,6 +44,7 @@ import me.rerere.hugeicons.stroke.ChartLineData01
 import me.rerere.hugeicons.stroke.ClipboardPaste
 import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.JavaScript
+import me.rerere.hugeicons.stroke.MagicWand01
 import me.rerere.hugeicons.stroke.MessageQuestion
 import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.hugeicons.stroke.Tap01
@@ -360,6 +361,12 @@ private fun AssistantLocalToolContent(
                     },
                 )
             }
+            toolItem(
+                option = LocalToolOption.DiffusionMode,
+                icon = HugeIcons.MagicWand01,
+                title = R.string.assistant_page_local_tools_diffusion_mode_title,
+                description = R.string.assistant_page_local_tools_diffusion_mode_desc,
+            )
         }
     }
 }
