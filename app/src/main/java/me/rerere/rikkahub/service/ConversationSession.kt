@@ -2,8 +2,8 @@ package me.rerere.rikkahub.service
 
 import android.util.Log
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.finishReasoning
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.uuid.Uuid
@@ -61,7 +62,7 @@ class ConversationSession(
     // 上次落库、加载或新建时的状态，内存还是这个实例就说明没有要落库的修改；只在 writeMutex 内修改
     private var lastWritten: Conversation = initial
 
-    // 流式生成期间的定期落库节流。进程被系统杀死时，最多丢失这一小段时间的内容。
+    // 流式生成时定期把已收到的 token 落库；进程被系统杀死时最多丢失一个 checkpoint 周期。
     @Volatile
     private var lastCheckpointAt: Long = 0L
 
@@ -74,7 +75,7 @@ class ConversationSession(
     var incarnation = 0
         private set
 
-    val messageQueue = MessageQueue()
+    val inbox = ConversationInbox()
 
     /**
      * 页面切换和 SSE 重连只加载一次。[load] 返回 null 表示数据库里没有这个会话，改用 [create] 新建。
@@ -132,29 +133,6 @@ class ConversationSession(
             lastWritten = current
             existsInDatabase = true
             current
-        }
-    }
-
-    /**
-     * 流式生成期间按固定间隔把当前内存状态落库。
-     *
-     * [flush] 仍然负责最终一致性；这里只限制进程意外死亡时的最大内容损失。
-     * 第一次调用会立即落库，之后最多每 [CHECKPOINT_INTERVAL_MS] 写一次。
-     */
-    suspend fun checkpointIfNeeded() {
-        if (!isInitialized || !existsInDatabase) return
-        val now = System.currentTimeMillis()
-        if (now - lastCheckpointAt < CHECKPOINT_INTERVAL_MS) return
-        lastCheckpointAt = now
-        withContext(Dispatchers.IO) {
-            try {
-                flush()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // 生成仍要继续；最终 finishGeneration/下一次 checkpoint 会再尝试。
-                Log.e(TAG, "Failed to checkpoint conversation $id during generation", e)
-            }
         }
     }
 
@@ -238,9 +216,7 @@ class ConversationSession(
                 updateAt = Instant.now(),
             )
         }
-        val result = flush()
-        lastCheckpointAt = 0L
-        result
+        flush()
     }
 
     // 从队列取出到写入会话历史之间，附件仍需作为有效引用保留。
@@ -266,9 +242,25 @@ class ConversationSession(
     private val activeJobs = mutableSetOf<Job>()
     val generationJob: StateFlow<Job?> = _generationJob.asStateFlow()
     val isGenerating: Boolean get() = _generationJob.value?.isActive == true
+
+    // 任务槽里的任务在做什么；槽空着时是 null。界面靠它区分生成回复和压缩上下文
+    private val _activity = MutableStateFlow<SessionActivity?>(null)
+    val activity: StateFlow<SessionActivity?> = _activity.asStateFlow()
+
+    /**
+     * 能否自动开始下一轮（收件箱派发、自动压缩）：任务槽空着，且这一轮没有在等工具审批。
+     * 压缩也占任务槽，所以压缩期间同样不会开始。
+     */
+    val canStartNextTurn: Boolean
+        get() = _generationJob.value == null && !state.value.isAwaitingToolApproval
+
+    // 自动压缩已经为哪条回复试过；压缩失败后不再为同一条回复反复重试
+    @Volatile
+    var autoCompressedReplyId: Uuid? = null
+
     val isInUse: Boolean
         get() = refCount.get() > 0 || _generationJob.value != null ||
-            messageQueue.state.value.messages.isNotEmpty()
+            inbox.state.value.items.isNotEmpty()
 
     // 空闲检查任务
     private var idleCheckJob: Job? = null
@@ -282,9 +274,11 @@ class ConversationSession(
     }
 
     @Synchronized
-    fun setJob(job: Job?, cancelPrevious: Boolean = true) {
+    fun setJob(job: Job?, cancelPrevious: Boolean = true, activity: SessionActivity = SessionActivity.Generating) {
         val previous = _generationJob.value
         if (job != null) generationStartedAt.value = System.currentTimeMillis()
+        // 先于任务槽更新，界面看到新任务时类型已经对了
+        _activity.value = activity.takeIf { job != null }
         _generationJob.value = job
         if (cancelPrevious) previous?.cancel()
         if (job != null) activeJobs.add(job)
@@ -295,6 +289,7 @@ class ConversationSession(
                 if (!cancelPrevious && cause is CancellationException) previous?.cancel()
                 // A replaced job must not clear or advance its successor.
                 if (_generationJob.compareAndSet(job, null)) {
+                    _activity.value = null
                     onGenerationFinished(id, cause)
                     if (refCount.get() <= 0) scheduleIdleCheck()
                 }
@@ -304,6 +299,12 @@ class ConversationSession(
     }
 
     fun getJob(): Job? = _generationJob.value
+
+    /** 占着任务槽的任务中途换了在做的事（生成回复的中途压缩上下文）；槽空着时不改 */
+    @Synchronized
+    fun setActivity(activity: SessionActivity) {
+        if (_generationJob.value != null) _activity.value = activity
+    }
 
     @Synchronized
     fun cancelJobs(): List<Job> = activeJobs.toList().also { jobs ->
@@ -343,9 +344,37 @@ class ConversationSession(
         idleCheckJob?.cancel()
         idleCheckJob = null
     }
+    /**
+     * 流式生成期间的定期落库。每个 token 都写数据库太慢，这里最多每 1000ms
+     * 落一次；进程被系统杀死时最多丢失这一小段时间的内容。
+     */
+    suspend fun checkpointIfNeeded() {
+        if (!isInitialized || !existsInDatabase) return
+        val now = System.currentTimeMillis()
+        if (now - lastCheckpointAt < CHECKPOINT_INTERVAL_MS) return
+        lastCheckpointAt = now
+        withContext(Dispatchers.IO) {
+            try {
+                flush()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to checkpoint conversation $id", e)
+            }
+        }
+    }
 }
 
 /** Serialize approval saves without cancelling earlier decisions; stopping cancels the whole chain. */
+/** 会话任务槽里的任务类型 */
+enum class SessionActivity {
+    /** 生成回复：发送、重新生成、审批后继续 */
+    Generating,
+
+    /** 压缩上下文：手动或自动 */
+    Compressing,
+}
+
 internal suspend fun afterPreviousGeneration(previous: Job?, block: suspend () -> Unit) {
     try {
         previous?.join()

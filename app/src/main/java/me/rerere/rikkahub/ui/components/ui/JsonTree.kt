@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.components.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
@@ -41,7 +43,6 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
-import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 
 @Composable
@@ -117,13 +118,14 @@ private fun JsonObjectNode(
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = if (expanded) HugeIcons.ArrowDown01 else HugeIcons.ArrowRight01,
-                contentDescription = null,
-                modifier = Modifier
-                    .padding(start = (depth * 16).dp)
-                    .size(14.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            // 右向箭头旋转 90° 变成向下, 带弹簧过渡
+            RotatingChevron(
+                expanded = expanded,
+                icon = HugeIcons.ArrowDown01,
+                collapsedRotation = -90f,
+                expandedRotation = 0f,
+                size = 14.dp,
+                modifier = Modifier.padding(start = (depth * 16).dp),
             )
             if (key != null) {
                 KeyText(key)
@@ -138,8 +140,10 @@ private fun JsonObjectNode(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(),
-            exit = shrinkVertically()
+            enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
         ) {
             Column {
                 entries.forEach { (childKey, childElement) ->
@@ -180,13 +184,13 @@ private fun JsonArrayNode(
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = if (expanded) HugeIcons.ArrowDown01 else HugeIcons.ArrowRight01,
-                contentDescription = null,
-                modifier = Modifier
-                    .padding(start = (depth * 16).dp)
-                    .size(14.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            RotatingChevron(
+                expanded = expanded,
+                icon = HugeIcons.ArrowDown01,
+                collapsedRotation = -90f,
+                expandedRotation = 0f,
+                size = 14.dp,
+                modifier = Modifier.padding(start = (depth * 16).dp),
             )
             if (key != null) {
                 KeyText(key)
@@ -201,8 +205,10 @@ private fun JsonArrayNode(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(),
-            exit = shrinkVertically()
+            enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
         ) {
             Column {
                 array.forEachIndexed { index, childElement ->

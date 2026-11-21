@@ -7,6 +7,7 @@ import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.Tool
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.StreamChunkHandler
@@ -31,6 +32,9 @@ internal class AgentLoop(
     private val events: FlowCollector<AgentEvent>,
 ) {
     private val history: List<UIMessage>
+
+    // 当前步骤声明给模型的工具，也是实际执行工具时查找的定义。扩散模式挂载工具后会刷新它。
+    private var activeTools: List<Tool> = request.tools
 
     // 本轮的助手消息；新的一轮在第一次请求模型时才创建
     private var message: UIMessage?
@@ -84,7 +88,9 @@ internal class AgentLoop(
     private suspend fun generateStep() {
         val current = message
         val step = hooks.prepareStep(if (current == null) history else history + current)
-        val params = step.params.copy(tools = request.tools)
+        val tools = request.toolsProvider?.invoke() ?: request.tools
+        activeTools = tools
+        val params = step.params.copy(tools = tools)
         val base = current ?: UIMessage(
             role = MessageRole.ASSISTANT,
             parts = emptyList(),
@@ -204,7 +210,7 @@ internal class AgentLoop(
         errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
     }
 
-    private fun findTool(name: String) = request.tools.find { it.name == name }
+    private fun findTool(name: String) = activeTools.find { it.name == name }
 
     private suspend fun update(updated: UIMessage) {
         message = updated

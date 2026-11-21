@@ -12,7 +12,7 @@ data class Workspace(
 
 enum class WorkspaceType(val capabilities: WorkspaceCapabilities) {
     /** 本机 PRoot Rootfs */
-    LOCAL(WorkspaceCapabilities(rootfs = true, terminal = true, localFiles = true, fileWriteTools = true)),
+    LOCAL(WorkspaceCapabilities(rootfs = true, terminal = true, localFiles = true, fileWriteTools = true, backgroundShell = false)),
 
     /** 通过 SSH 连接的远程机器 */
     SSH(WorkspaceCapabilities(rootfs = false, terminal = true, localFiles = false, fileWriteTools = false)),
@@ -33,6 +33,8 @@ data class WorkspaceCapabilities(
      * shell 命令连同要写的内容一起发到远程, 在那边本地写入, 写入过程不经过网络。
      */
     val fileWriteTools: Boolean,
+    /** 支持后台 shell 任务 (长命令) */
+    val backgroundShell: Boolean = false,
 )
 
 /** 本地工作区的执行方式 */

@@ -70,7 +70,6 @@ import me.rerere.hugeicons.stroke.MessageBlocked
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.mcp.McpCommonOptions
-import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpStatus
@@ -295,11 +294,8 @@ private fun McpServerItem(
                         text = item.commonOptions.name.ifBlank { "MCP" },
                         style = MaterialTheme.typography.titleLarge,
                     )
-                    val dotColor = when (item.commonOptions.exposure) {
-                        McpExposure.EXPOSED -> MaterialTheme.extendColors.green6
-                        McpExposure.HIDDEN -> MaterialTheme.extendColors.orange6
-                        McpExposure.DISABLED -> MaterialTheme.extendColors.red6
-                    }
+                    val dotColor =
+                        if (item.commonOptions.enable) MaterialTheme.extendColors.green6 else MaterialTheme.extendColors.red6
                     Box(
                         modifier = Modifier
                             .size(8.dp)
@@ -318,12 +314,7 @@ private fun McpServerItem(
                         when (item) {
                             is McpServerConfig.SseTransportServer -> Text("SSE")
                             is McpServerConfig.StreamableHTTPServer -> Text("Streamable HTTP")
-                            is McpServerConfig.StdioServer -> Text("Stdio")
-                        }
-                    }
-                    if (item.commonOptions.hidden) {
-                        Tag(type = TagType.INFO) {
-                            Text(stringResource(R.string.mcp_exposure_hidden))
+                            is McpServerConfig.StdioServer -> Text("stdio")
                         }
                     }
                 }
@@ -400,20 +391,11 @@ private fun parseMcpServersFromJson(json: String): List<McpServerConfig> {
     return mcpServers.entries.mapNotNull { (name, element) ->
         val obj = element.jsonObject
         val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: "streamable_http"
+        val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
         val headers = obj["headers"]?.jsonObject?.entries?.map { (k, v) ->
             k to (v.jsonPrimitive.contentOrNull ?: "")
         } ?: emptyList()
-        val hidden = obj["hidden"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
-        val commonOptions = McpCommonOptions(name = name, hidden = hidden, headers = headers)
-        if (type == "stdio") {
-            return@mapNotNull McpServerConfig.StdioServer(
-                commonOptions = commonOptions,
-                workspaceId = obj["workspaceId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                command = obj["command"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                cwd = obj["cwd"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            )
-        }
-        val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val commonOptions = McpCommonOptions(name = name, headers = headers)
         when (type) {
             "sse" -> McpServerConfig.SseTransportServer(commonOptions = commonOptions, url = url)
             else -> McpServerConfig.StreamableHTTPServer(commonOptions = commonOptions, url = url)

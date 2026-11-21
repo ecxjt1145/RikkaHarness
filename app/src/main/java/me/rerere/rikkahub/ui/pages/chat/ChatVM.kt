@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -13,11 +14,15 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.analytics.FirebaseAnalytics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -41,9 +46,15 @@ import me.rerere.rikkahub.data.model.NodeFavoriteTarget
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.repository.FavoriteRepository
+import me.rerere.rikkahub.service.ChatDebugLog
 import me.rerere.rikkahub.service.ChatError
+import me.rerere.rikkahub.service.BackgroundShellManager
+import me.rerere.rikkahub.service.BackgroundShellTask
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.service.SessionActivity
+import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
+import me.rerere.rikkahub.ui.hooks.ChatDraftStore
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.web.ApiException
@@ -52,14 +63,17 @@ import kotlin.uuid.Uuid
 
 private const val TAG = "ChatVM"
 
+@OptIn(FlowPreview::class)
 class ChatVM(
     id: String,
     private val context: Application,
     private val settingsStore: SettingsStore,
     private val chatService: ChatService,
+    val updateChecker: UpdateChecker,
     private val analytics: FirebaseAnalytics,
     private val filesManager: FilesManager,
     private val favoriteRepository: FavoriteRepository,
+    private val backgroundShellManager: BackgroundShellManager,
 ) : ViewModel() {
     private val _conversationId: Uuid = Uuid.parse(id)
     val conversation: StateFlow<Conversation> = chatService.getConversationFlow(_conversationId)
@@ -76,6 +90,11 @@ class ChatVM(
     val conversationJob: StateFlow<Job?> =
         chatService
             .getGenerationJobStateFlow(_conversationId)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val sessionActivity: StateFlow<SessionActivity?> =
+        chatService
+            .getActivityFlow(_conversationId)
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val processingStatus: StateFlow<String?> =
@@ -95,11 +114,39 @@ class ChatVM(
             chatService.initializeConversation(_conversationId)
         }
 
+        // 输入草稿跨进程恢复：进程被系统回收或从文件选择器返回后，文本和附件仍在。
+        // 读写都放到 IO 线程，避免 commit() 拖住输入和聊天主线程。
+        viewModelScope.launch {
+            val restored = withContext(Dispatchers.IO) {
+                ChatDraftStore.load(context, _conversationId)
+            }
+            restored?.let(inputState::restore)
+            snapshotFlow { inputState.snapshot() }
+                .distinctUntilChanged()
+                .debounce(250)
+                .collect { draft ->
+                    withContext(Dispatchers.IO) {
+                        if (draft.text.isBlank() && draft.parts.isEmpty()) {
+                            ChatDraftStore.clear(context, _conversationId)
+                        } else {
+                            ChatDraftStore.save(context, _conversationId, draft)
+                        }
+                    }
+                }
+        }
+
         // 记住对话ID, 方便下次启动恢复
         context.writeStringPreference("lastConversationId", _conversationId.toString())
     }
 
     override fun onCleared() {
+        ChatDebugLog.log(context, "ChatVM onCleared conversation=$_conversationId")
+        val draft = inputState.snapshot()
+        if (draft.text.isBlank() && draft.parts.isEmpty()) {
+            ChatDraftStore.clear(context, _conversationId)
+        } else {
+            ChatDraftStore.save(context, _conversationId, draft)
+        }
         voiceSession.stop()
         super.onCleared()
         // 移除对话引用
@@ -133,16 +180,23 @@ class ChatVM(
 
     fun clearAllErrors() = chatService.clearAllErrors()
 
-    val messageQueue = chatService.getMessageQueueFlow(_conversationId)
+    val messageQueue = chatService.getInboxFlow(_conversationId)
 
-    fun removeQueuedMessage(id: Uuid) = chatService.removeQueuedMessage(_conversationId, id)
+    fun removeQueuedMessage(id: Uuid) = chatService.removeInboxItem(_conversationId, id)
 
     fun beginEditQueuedMessage(id: Uuid) = chatService.beginEditQueuedMessage(_conversationId, id)
 
     fun finishEditQueuedMessage(id: Uuid, parts: List<UIMessagePart>?) =
         chatService.finishEditQueuedMessage(_conversationId, id, parts)
 
-    fun resumeMessageQueue() = chatService.resumeMessageQueue(_conversationId)
+    // 这个会话启动的后台命令，按启动时间排序
+    val backgroundTasks: StateFlow<List<BackgroundShellTask>> = backgroundShellManager.tasks
+        .map { tasks -> tasks.values.filter { it.conversationId == _conversationId }.sortedBy { it.startedAt } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    suspend fun stopBackgroundTask(id: String) = backgroundShellManager.stop(id)
+
+    fun resumeMessageQueue() = chatService.resumeInbox(_conversationId)
 
     // 生成完成
     val generationDoneFlow: SharedFlow<Uuid> = chatService.generationDoneFlow
@@ -176,10 +230,33 @@ class ChatVM(
         }
     }
 
+    // Update checker
+    val updateState = settingsStore.settingsFlow
+        .map { settings ->
+            !BuildConfig.IS_PLAY_STORE &&
+                !settings.init &&
+                settings.displaySetting.updateCheckDisabledUntilEpochMillis <= System.currentTimeMillis()
+        }
+        .distinctUntilChanged()
+        .flatMapLatest { enabled ->
+            if (enabled) updateChecker.updateState else flowOf(UiState.Loading)
+        }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
+            UiState.Loading,
+        )
+
     // 聊天页对助手的修改：新会话直接改助手，会话开始后只改当前会话
     fun updateAssistant(assistant: Assistant) {
         viewModelScope.launch {
             chatService.updateChatAssistant(_conversationId) { assistant }
+        }
+    }
+
+    fun setDiffusionToolMounted(toolName: String, mounted: Boolean) {
+        viewModelScope.launch {
+            chatService.setDiffusionToolMounted(_conversationId, toolName, mounted)
         }
     }
 
@@ -209,13 +286,15 @@ class ChatVM(
      * @param answer 是否触发消息生成，如果为false，则仅添加消息到消息列表中
      */
     fun handleMessageSend(content: List<UIMessagePart>,answer: Boolean = true) {
+        ChatDebugLog.log(context, "ChatVM.handleMessageSend conversation=$_conversationId parts=${content.size} empty=${content.isEmptyInputMessage()} answer=$answer")
         if (content.isEmptyInputMessage()) return
         analytics.logEvent("ai_send_message", null)
-
+        ChatDebugLog.log(context, "ChatVM.handleMessageSend dispatch conversation=$_conversationId")
         chatService.sendMessage(_conversationId, content, answer)
     }
 
     fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid) {
+        ChatDebugLog.log(context, "ChatVM.handleMessageEdit conversation=$_conversationId message=$messageId parts=${parts.size}")
         if (parts.isEmptyInputMessage()) return
         analytics.logEvent("ai_edit_message", null)
 
@@ -251,6 +330,7 @@ class ChatVM(
     }
 
     fun regenerateAtMessage(message: UIMessage) {
+        ChatDebugLog.log(context, "ChatVM.regenerateAtMessage conversation=$_conversationId message=${message.id} role=${message.role}")
         analytics.logEvent("ai_regenerate_at_message", null)
         chatService.regenerateAtMessage(_conversationId, message.id)
     }
@@ -273,6 +353,7 @@ class ChatVM(
     }
 
     fun stopGeneration() {
+        ChatDebugLog.log(context, "ChatVM.stopGeneration conversation=$_conversationId")
         viewModelScope.launch {
             chatService.stopGeneration(_conversationId)
         }

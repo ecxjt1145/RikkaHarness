@@ -21,6 +21,7 @@ import me.rerere.workspace.RootfsInstallProgress
 import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.Workspace
 import me.rerere.workspace.WorkspaceBackend
+import me.rerere.workspace.WorkspaceBackgroundCommand
 import me.rerere.workspace.WorkspaceExecutionMode
 import me.rerere.workspace.WorkspaceCommandResult
 import me.rerere.workspace.WorkspaceFileEntry
@@ -358,6 +359,14 @@ class WorkspaceRepository(
      *
      * 仅支持 LOCAL workspace；远程 SSH 工作区没有本地 Rootfs，不支持 stdio MCP。
      */
+    /** 本地后台任务接口占位；当前工作区实现没有后台命令支持。 */
+    suspend fun startBackgroundCommand(
+        id: String,
+        command: String,
+        cwd: String,
+        taskId: String,
+    ): WorkspaceBackgroundCommand = error("Background commands are not supported in this workspace")
+
     suspend fun startRootfsProcess(
         id: String,
         command: String,

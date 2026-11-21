@@ -1,8 +1,0 @@
-# Copy this file to local.properties and adjust the path.
-sdk.dir=/path/to/Android/Sdk
-
-# Optional release signing. Keep these values out of version control.
-# storeFile=/absolute/path/to/release.keystore
-# storePassword=CHANGE_ME
-# keyAlias=CHANGE_ME
-# keyPassword=CHANGE_ME

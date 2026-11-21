@@ -100,7 +100,7 @@ class MediaCreationForegroundService : Service() {
 
     override fun onTimeout(startId: Int) {
         // 任务不依赖前台服务才能恢复：进程还在就继续跑，被回收了下次启动会按任务 ID 接着查询
-        Log.w(TAG, "Foreground service timed out (startId=$startId)")
+        Log.w(TAG, "Foreground service timed out")
         activeRecords.clear()
         stopService()
     }

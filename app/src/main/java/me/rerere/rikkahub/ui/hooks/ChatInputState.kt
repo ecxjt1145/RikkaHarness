@@ -6,8 +6,16 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.serialization.Serializable
 import me.rerere.ai.ui.UIMessagePart
 import kotlin.uuid.Uuid
+
+/** 可跨进程死亡/文件选择器恢复的输入草稿。 */
+@Serializable
+data class ChatDraft(
+    val text: String = "",
+    val parts: List<UIMessagePart> = emptyList(),
+)
 
 class ChatInputState {
     val textContent = TextFieldState()
@@ -35,8 +43,15 @@ class ChatInputState {
         textContent.setTextAndPlaceCursorAtEnd(text)
     }
 
+    // 追加到已有文本之后；已有内容且不以换行结尾时自动补一个换行
     fun appendText(content: String) {
-        textContent.setTextAndPlaceCursorAtEnd(textContent.text.toString() + content)
+        val current = textContent.text.toString()
+        val text = when {
+            current.isBlank() -> content
+            current.endsWith('\n') -> current + content
+            else -> current + "\n" + content
+        }
+        textContent.setTextAndPlaceCursorAtEnd(text)
     }
 
     fun setContents(contents: List<UIMessagePart>) {
@@ -106,6 +121,20 @@ class ChatInputState {
 
     fun isEmpty(): Boolean {
         return textContent.text.isBlank() && messageContent.isEmpty()
+    }
+
+    fun snapshot(): ChatDraft = ChatDraft(
+        text = textContent.text.toString(),
+        parts = messageContent,
+    )
+
+    fun restore(draft: ChatDraft) {
+        textContent.setTextAndPlaceCursorAtEnd(draft.text)
+        messageContent = draft.parts
+        editingMessage = null
+        editingReasoning = null
+        editingParts = null
+        editingAttachmentUrls = emptySet()
     }
 
     fun addImages(uris: List<Uri>) {

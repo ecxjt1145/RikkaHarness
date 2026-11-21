@@ -32,7 +32,6 @@ import me.rerere.rikkahub.ui.pages.backup.components.BackupFilesSheet
 import me.rerere.rikkahub.ui.pages.backup.components.RemoteBackupLayout
 import me.rerere.rikkahub.ui.pages.backup.components.RemoteBackupStatus
 import me.rerere.rikkahub.ui.pages.backup.components.backupContentItem
-import me.rerere.rikkahub.ui.pages.backup.components.fileWhitelistItem
 
 @Composable
 fun WebDavTab(
@@ -172,10 +171,6 @@ fun WebDavTab(
                     WebDavConfig.BackupItem.FILES -> stringResource(R.string.backup_page_files)
                 }
             }
-            fileWhitelistItem(
-                selected = settings.enabledFileWhitelistPresets,
-                onPresetChange = vm::updateFileWhitelistPreset,
-            )
         }
     }
 

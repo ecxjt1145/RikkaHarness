@@ -46,7 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import me.rerere.highlight.LocalCodeHighlighter
+import me.rerere.bettertext.highlight.LocalCodeHighlighter
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeVisualTransformation
@@ -132,7 +132,7 @@ fun SettingSearchDetailPage(
                 ) {
                     Column(
                         modifier = Modifier
-                            .animateContentSize()
+                            .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
                             .fillMaxWidth()
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -249,7 +249,7 @@ private fun SearchTestSection(
     ) {
         Column(
             modifier = Modifier
-                .animateContentSize()
+                .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
                 .fillMaxWidth()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

@@ -14,6 +14,8 @@ import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TRANSLATION_PROMPT
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
+import me.rerere.rikkahub.data.model.DEFAULT_PHONE_USE_BLOCKED_APPS
+import me.rerere.rikkahub.privilege.PrivilegeChannelType
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
@@ -25,17 +27,6 @@ import me.rerere.search.SearchCommonOptions
 import me.rerere.search.SearchServiceOptions
 import me.rerere.tts.provider.TTSProviderSetting
 import kotlin.uuid.Uuid
-
-/**
- * 备份时即使不选择普通文件，也要额外保留的文件预设。
- *
- * 新增预设时保持 [Set] 的默认值兼容：旧设置反序列化后会得到默认的“美化文件”。
- */
-@Serializable
-enum class FileWhitelistPreset {
-    @SerialName("beautification")
-    BEAUTIFICATION,
-}
 
 @Serializable
 data class Settings(
@@ -64,6 +55,13 @@ data class Settings(
     val translateTargetLanguage: String = "zh-CN",
     val enableSuggestion: Boolean = true,
     val suggestionPrompt: String = DEFAULT_SUGGESTION_PROMPT,
+    // 回复结束后上下文占用达到聊天模型上下文窗口的 autoCompressThreshold 时自动压缩历史
+    val enableAutoCompress: Boolean = true,
+    val autoCompressThreshold: Float = 0.8f,
+    // Phone Use 禁止操作的应用包名；用户可自定义追加/移除
+    val phoneUseBlockedApps: List<String> = DEFAULT_PHONE_USE_BLOCKED_APPS.toList(),
+    // Phone Use 点击/滑动/按键使用的提权通道；NONE 表示只用无障碍
+    val phoneUsePrivilegeChannel: PrivilegeChannelType = PrivilegeChannelType.NONE,
     val ocrModelId: Uuid = Uuid.random(),
     val ocrPrompt: String = DEFAULT_OCR_PROMPT,
     val assistantId: Uuid = DEFAULT_ASSISTANT_ID,
@@ -93,9 +91,6 @@ data class Settings(
     val webServerAccessPassword: String = "",
     val webServerLocalhostOnly: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
-    /** 备份文件白名单预设；默认保留头像和助手背景图。 */
-    val enabledFileWhitelistPresets: Set<FileWhitelistPreset> =
-        setOf(FileWhitelistPreset.BEAUTIFICATION),
     val sponsorAlertDismissedAt: Int = 0,
 ) {
     companion object {
@@ -152,6 +147,7 @@ data class DisplaySetting(
     val userNickname: String = "",
     val showUserAvatar: Boolean = true,
     val showAssistantBubble: Boolean = false,
+    val splitAssistantBubbleByParagraph: Boolean = false,
     val bubbleOpacity: Float = 1.0f,
     val showModelIcon: Boolean = true,
     val showModelName: Boolean = true,
@@ -159,6 +155,7 @@ data class DisplaySetting(
     val showTokenUsage: Boolean = true,
     val showThinkingContent: Boolean = true,
     val autoCloseThinking: Boolean = true,
+    val updateCheckDisabledUntilEpochMillis: Long = 0L,
     val showMessageJumper: Boolean = true,
     val messageJumperOnLeft: Boolean = false,
     val fontSizeRatio: Float = 1.0f,

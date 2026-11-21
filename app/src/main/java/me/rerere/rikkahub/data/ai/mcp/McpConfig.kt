@@ -104,6 +104,27 @@ data class McpTool(
     )
 }
 
+/**
+ * System API 类型 stdio MCP 的高级启动选项。
+ *
+ * 默认使用应用 UID；开启 [runAsRoot] 后通过打包的 su 启动，并可把
+ * [suArguments] 原样传给 su，例如 KernelSU 的 `-G 3003,9997 10330`。
+ * [mountNamespacePid] 默认 1（init namespace），这样才能访问 Termux 等
+ * 应用私有目录；设为 0 表示留在当前 namespace。
+ */
+@Serializable
+data class StdioProcessOptions(
+    val runAsRoot: Boolean = false,
+    val suArguments: String = "",
+    val mountNamespacePid: Int = 1,
+    /** 非空时通过 setpriv 切换到自定义 UID，而不是把 -G/UID 交给 su。 */
+    val runAsUid: Int? = null,
+    val runAsGid: Int? = null,
+    val runAsGroups: List<Int> = emptyList(),
+    /** 自定义 UID 仍保留 DAC 能力，才能读取 Termux 等 700 私有目录。 */
+    val grantDacAccess: Boolean = true,
+)
+
 @Serializable
 sealed class McpServerConfig {
     abstract val id: Uuid
@@ -152,6 +173,7 @@ sealed class McpServerConfig {
         val workspaceId: String = "",
         val command: String = "",
         val cwd: String = "",
+        val processOptions: StdioProcessOptions = StdioProcessOptions(),
     ) : McpServerConfig() {
         override fun clone(id: Uuid, commonOptions: McpCommonOptions): McpServerConfig {
             return copy(id = id, commonOptions = commonOptions)

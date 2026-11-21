@@ -3,11 +3,16 @@ package me.rerere.rikkahub.data.ai.tools.local
 import android.content.Context
 import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.data.ai.mcp.McpManager
+import me.rerere.rikkahub.data.ai.tools.DiffusionToolController
 import me.rerere.rikkahub.data.ai.tools.createDiffusionModeTool
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.skills.SkillManager
+import me.rerere.rikkahub.phoneuse.PhoneUseManager
+import me.rerere.rikkahub.privilege.PrivilegeChannelManager
+import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.tts.provider.TTSManager
 
 class LocalTools(
@@ -17,6 +22,9 @@ class LocalTools(
     private val settingsStore: SettingsStore,
     private val mcpManager: McpManager,
     private val skillManager: SkillManager,
+    private val phoneUseManager: PhoneUseManager,
+    private val filesManager: FilesManager,
+    private val privilegeChannelManager: PrivilegeChannelManager,
 ) {
     val javascriptTool by lazy { buildJavascriptTool() }
 
@@ -36,11 +44,28 @@ class LocalTools(
 
     val chartDisplayTool by lazy { buildChartDisplayTool() }
 
+    val phoneUseTool by lazy {
+        buildPhoneUseTool(
+            ownPackageName = context.packageName,
+            manager = phoneUseManager,
+            blockedApps = { settingsStore.settingsFlow.value.phoneUseBlockedApps.toSet() },
+            privilegeManager = privilegeChannelManager,
+            privilegeChannel = { settingsStore.settingsFlow.value.phoneUsePrivilegeChannel },
+            isFloatingWindowOn = { isFloatingChatWindowOn(context, settingsStore.settingsFlow.value) },
+            saveScreenshot = { bytes ->
+                filesManager.createChatFilesByByteArrays(
+                    byteArrays = listOf(bytes),
+                    displayName = "screenshot.jpg",
+                    mimeType = "image/jpeg",
+                ).first().toString()
+            },
+        )
+    }
+
     fun getTools(
         options: List<LocalToolOption>,
-        assistant: Assistant? = null,
-        hiddenOptions: List<LocalToolOption> = emptyList(),
         includeDiffusion: Boolean = true,
+        diffusionController: DiffusionToolController? = null,
     ): List<Tool> {
         val tools = mutableListOf<Tool>()
         if (options.contains(LocalToolOption.JavascriptEngine)) {
@@ -68,8 +93,11 @@ class LocalTools(
         if (options.contains(LocalToolOption.ChartDisplay)) {
             tools.add(chartDisplayTool)
         }
-        if (includeDiffusion && options.contains(LocalToolOption.DiffusionMode) && assistant != null) {
-            tools.add(createDiffusionModeTool(assistant, mcpManager, skillManager, this, hiddenOptions))
+        if (options.contains(LocalToolOption.PhoneUse) && PhoneUseManager.isSupported) {
+            tools.add(phoneUseTool)
+        }
+        if (includeDiffusion && options.contains(LocalToolOption.DiffusionMode) && diffusionController != null) {
+            tools.add(createDiffusionModeTool(diffusionController))
         }
         return tools
     }

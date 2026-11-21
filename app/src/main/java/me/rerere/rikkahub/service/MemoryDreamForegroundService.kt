@@ -85,7 +85,7 @@ class MemoryDreamForegroundService : Service() {
 
     override fun onTimeout(startId: Int) {
         // 整理不依赖前台服务：进程还在就继续跑，被回收了进度不会推进，下次启动会重新整理
-        Log.w(TAG, "Foreground service timed out (startId=$startId)")
+        Log.w(TAG, "Foreground service timed out")
         holds.clear()
         stopService()
     }

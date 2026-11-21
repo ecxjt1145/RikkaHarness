@@ -1,6 +1,11 @@
 package me.rerere.rikkahub.ui.components.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,9 +44,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowRight01
-import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.rikkahub.R
@@ -115,11 +118,10 @@ fun <T> ChainOfThought(
                         modifier = Modifier.width(24.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+                        RotatingChevron(
+                            expanded = expanded,
                             tint = MaterialTheme.colorScheme.primary,
+                            size = 16.dp,
                         )
                     }
 
@@ -397,17 +399,22 @@ private class ChainOfThoughtScopeImpl(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else if (hasContent) {
-                    Icon(
-                        imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                    RotatingChevron(
+                        expanded = expanded,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 16.dp,
                     )
                 }
             }
 
             // 展开内容（缩进对齐 label）
-            if (contentVisible && hasContent) {
+            AnimatedVisibility(
+                visible = contentVisible && hasContent,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                    fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
                 Box(
                     modifier = Modifier
                         .then(
@@ -430,7 +437,7 @@ private class ChainOfThoughtScopeImpl(
                         }
                         .padding(start = 32.dp, top = 4.dp, bottom = 8.dp)
                 ) {
-                    content()
+                    content?.invoke()
                 }
             }
         }

@@ -118,11 +118,8 @@ class SkillManager(
             settingsStore.update { settings ->
                 settings.copy(
                     assistants = settings.assistants.map { assistant ->
-                        if (name in assistant.enabledSkills || name in assistant.hiddenSkills) {
-                            assistant.copy(
-                                enabledSkills = assistant.enabledSkills - name,
-                                hiddenSkills = assistant.hiddenSkills - name,
-                            )
+                        if (assistant.enabledSkills.contains(name)) {
+                            assistant.copy(enabledSkills = assistant.enabledSkills - name)
                         } else {
                             assistant
                         }
@@ -134,7 +131,7 @@ class SkillManager(
     }
 
     /**
-     * 清理所有助手 enabledSkills / hiddenSkills 中已不存在于磁盘的技能名。
+     * 清理所有助手 enabledSkills 中已不存在于磁盘的技能名。
      *
      * 当用户在 App 外直接删除 /skills/ 目录下的技能时，不会走 [deleteSkill] 的清理逻辑，
      * 导致 enabledSkills 残留"幽灵"技能名，使扩展入口角标计数偏大。
@@ -146,13 +143,9 @@ class SkillManager(
             var changed = false
             val newAssistants = settings.assistants.map { assistant ->
                 val pruned = assistant.enabledSkills.filterTo(LinkedHashSet()) { it in existing }
-                val prunedHidden = assistant.hiddenSkills.filterTo(LinkedHashSet()) { it in existing }
-                if (pruned.size != assistant.enabledSkills.size || prunedHidden.size != assistant.hiddenSkills.size) {
+                if (pruned.size != assistant.enabledSkills.size) {
                     changed = true
-                    assistant.copy(
-                        enabledSkills = pruned,
-                        hiddenSkills = prunedHidden,
-                    )
+                    assistant.copy(enabledSkills = pruned)
                 } else {
                     assistant
                 }

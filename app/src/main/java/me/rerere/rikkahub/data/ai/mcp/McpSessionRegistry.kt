@@ -468,6 +468,7 @@ internal class McpSessionRegistry(
                 systemProcessLauncher.start(
                     command = config.command,
                     cwd = config.cwd,
+                    processOptions = config.processOptions,
                 )
             } else {
                 workspaceRepository.startRootfsProcess(
@@ -530,6 +531,7 @@ internal data class McpConnectionKey(
     val workspaceId: String = "",
     val stdioCommand: String = "",
     val stdioCwd: String = "",
+    val stdioProcessOptions: StdioProcessOptions = StdioProcessOptions(),
 )
 
 internal fun McpServerConfig.connectionKey(): McpConnectionKey = McpConnectionKey(
@@ -544,6 +546,7 @@ internal fun McpServerConfig.connectionKey(): McpConnectionKey = McpConnectionKe
     workspaceId = (this as? McpServerConfig.StdioServer)?.workspaceId.orEmpty(),
     stdioCommand = (this as? McpServerConfig.StdioServer)?.command.orEmpty(),
     stdioCwd = (this as? McpServerConfig.StdioServer)?.cwd.orEmpty(),
+    stdioProcessOptions = (this as? McpServerConfig.StdioServer)?.processOptions ?: StdioProcessOptions(),
 )
 
 private fun hasSameConnectionParameters(

@@ -24,8 +24,6 @@ RikkaHarness 3.2.0-beta.1
 ```markdown
 # RikkaHarness 3.2.0-beta.1
 
-RikkaHarness 的首个公开 Beta 版本，基于 RikkaHub **3.1.1** 代码库修改。
-
 First public beta of RikkaHarness, an experimental fork of RikkaHub.
 
 ## Highlights

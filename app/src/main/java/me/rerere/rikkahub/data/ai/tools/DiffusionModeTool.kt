@@ -5,7 +5,6 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -13,70 +12,41 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.rikkahub.data.ai.mcp.McpBoundTool
-import me.rerere.rikkahub.data.ai.mcp.McpManager
-import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
-import me.rerere.rikkahub.data.ai.tools.local.LocalTools
-import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
-import me.rerere.rikkahub.data.skills.SkillManager
-import me.rerere.rikkahub.data.skills.SkillMetadata
-import me.rerere.rikkahub.data.skills.SkillPaths
-import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.JsonInstantPretty
 
 const val DIFFUSION_MODE_TOOL_NAME = "diffusion_mode"
 
-private const val MAX_LOOKUP_RESULTS = 50
+private const val MAX_LIST_RESULTS = 50
 
-private sealed interface HiddenEntry {
-    val name: String
-    val description: String
-
-    data class Mcp(
-        val binding: McpBoundTool,
-    ) : HiddenEntry {
-        override val name: String get() = binding.exposedName
-        override val description: String get() = binding.tool.description.orEmpty()
-    }
-
-    data class Skill(
-        val metadata: SkillMetadata,
-    ) : HiddenEntry {
-        override val name: String get() = "skill:${metadata.name}"
-        override val description: String get() = metadata.description
-    }
-
-    data class LocalTool(val tool: Tool) : HiddenEntry {
-        override val name: String get() = tool.name
-        override val description: String get() = tool.description
-    }
-}
+/** 扩散目录中的一个隐藏条目。工具本身在挂载后由正常工具列表提供。 */
+data class DiffusionEntry(
+    val name: String,
+    val description: String,
+    val kind: String,
+    val server: String? = null,
+)
 
 /**
- * 扩散模式：把 MCP 的隐藏工具和隐藏 Skill 放进一个按需查询目录。
+ * 扩散模式只负责暴露/收回隐藏工具，不执行任何被隐藏的工具。
  *
- * 隐藏条目不会进入普通工具列表，只有开启此本地工具后模型才能看到并调用它们。
- * 参考 dsh-diffusion-preset 的 call_directory 思路，但 RikkaHub 的工具执行层只接受
- * 固定的 Tool 列表，因此这里用单个入口完成 lookup/detail/call。
+ * 具体工具由 [ChatToolSession] 根据当前挂载状态加入普通工具列表；因此挂载后
+ * 模型下一步就能直接看到工具 schema、system prompt，并像普通工具一样调用。
  */
-fun createDiffusionModeTool(
-    assistant: Assistant,
-    mcpManager: McpManager,
-    skillManager: SkillManager,
-    localTools: LocalTools,
-    hiddenLocalOptions: List<LocalToolOption>,
-): Tool = Tool(
+interface DiffusionToolController {
+    fun entries(): List<DiffusionEntry>
+    fun mountedNames(): Set<String>
+    suspend fun mount(name: String): Boolean
+    suspend fun unmount(name: String): Boolean
+}
+
+fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
     name = DIFFUSION_MODE_TOOL_NAME,
     description = """
-        Diffusion mode is a directory for tools and skills that are not normally visible to you.
-        Use it when the task needs a capability that is not in your current tool list.
-        Supported actions:
-        - lookup: search hidden MCP tools and hidden skills; does not execute anything.
-        - catalog: list hidden entries grouped by source.
-        - detail: get the full schema of a hidden MCP tool, or the SKILL.md instructions of a hidden skill.
-        - call: invoke a hidden MCP tool with an `arguments` object, or load a hidden skill's instructions.
-        Hidden MCP tools still run on their configured server; their normal approval setting is honored.
+        Diffusion mode controls hidden tools and skills.
+        Use `list` to inspect hidden entries, `mount` to make one available, and `unmount` to hide it again.
+        A mounted tool is added to your normal tool list from the next model step, including its schema and system prompt.
+        Call the mounted tool directly; never try to execute it through this tool.
+        Mounted state belongs to the current conversation and stays until unmounted.
     """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
@@ -84,112 +54,74 @@ fun createDiffusionModeTool(
                 put("action", buildJsonObject {
                     put("type", "string")
                     put("enum", buildJsonArray {
-                        add("lookup")
-                        add("catalog")
-                        add("detail")
-                        add("call")
+                        add("list")
+                        add("mount")
+                        add("unmount")
                     })
-                    put("description", "Operation to perform. Defaults to lookup when query/category is supplied, detail when name is supplied, otherwise catalog.")
-                })
-                put("query", buildJsonObject {
-                    put("type", "string")
-                    put("description", "Case-insensitive search text. Multiple space-separated terms must all match.")
-                })
-                put("category", buildJsonObject {
-                    put("type", "string")
-                    put("description", "Optional source filter: mcp, skill, or a server name.")
+                    put("description", "Operation: list hidden entries, mount one, or unmount one.")
                 })
                 put("name", buildJsonObject {
                     put("type", "string")
-                    put("description", "Exact hidden entry name: mcp__server__tool or skill:name.")
+                    put("description", "Exact hidden entry name from `list`, such as mcp__server__tool, a local tool name, or skill:name.")
                 })
-                put("path", buildJsonObject {
+                put("query", buildJsonObject {
                     put("type", "string")
-                    put("description", "Optional relative file path inside a hidden skill directory.")
+                    put("description", "Optional case-insensitive search text for action=list.")
                 })
-                put("arguments", buildJsonObject {
-                    put("type", "object")
-                    put("description", "Arguments passed to a hidden MCP tool for action=call.")
-                    put("additionalProperties", true)
+                put("category", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Optional list filter: mcp, local, skill, or a server name.")
                 })
                 put("limit", buildJsonObject {
                     put("type", "integer")
-                    put("description", "Maximum lookup results, default 20, max 50.")
+                    put("description", "Maximum list results, default 20, max 50.")
                 })
-            }
+            },
+            required = listOf("action"),
         )
     },
-    needsApproval = { args ->
-        val params = args.jsonObject
-        val action = params.string("action")
-        if (action != "call") {
-            false
-        } else {
-            val name = params.string("name")
-            val local = hiddenLocalEntries(assistant, localTools, hiddenLocalOptions)
-                .firstOrNull { it.name == name }
-            if (local != null) {
-                local.tool.needsApproval(args)
-            } else {
-                mcpManager.getHiddenTools(assistant).any {
-                    it.exposedName == name && it.tool.needsApproval
-                }
-            }
-        }
-    },
+    needsApproval = { false },
     execute = { args ->
         val params = args.jsonObject
-        val entries = buildEntries(assistant, mcpManager, skillManager, localTools, hiddenLocalOptions)
         val action = params.string("action")?.lowercase()
-            ?: when {
-                !params.string("name").isNullOrBlank() -> "detail"
-                !params.string("query").isNullOrBlank() || !params.string("category").isNullOrBlank() -> "lookup"
-                else -> "catalog"
-            }
-
+            ?: error("action is required")
         when (action) {
-            "lookup" -> lookup(entries, params)
-            "catalog" -> catalog(entries)
-            "detail" -> detail(entries, params)
-            "call" -> call(entries, params, mcpManager)
+            "list" -> listEntries(controller, params)
+            "mount" -> {
+                val name = params.string("name") ?: error("name is required for action=mount")
+                val mounted = controller.mount(name)
+                if (!mounted) error("Hidden entry not found: $name")
+                listOf(
+                    UIMessagePart.Text(
+                        buildJsonObject {
+                            put("ok", true)
+                            put("mounted", true)
+                            put("name", name)
+                            put("message", "The tool is now in your normal tool list and can be called directly from the next step.")
+                        }.toString()
+                    )
+                )
+            }
+            "unmount" -> {
+                val name = params.string("name") ?: error("name is required for action=unmount")
+                controller.unmount(name)
+                listOf(
+                    UIMessagePart.Text(
+                        buildJsonObject {
+                            put("ok", true)
+                            put("mounted", false)
+                            put("name", name)
+                        }.toString()
+                    )
+                )
+            }
             else -> error("Unsupported diffusion mode action: $action")
         }
     },
 )
 
-private fun hiddenLocalEntries(
-    assistant: Assistant,
-    localTools: LocalTools,
-    hiddenLocalOptions: List<LocalToolOption>,
-): List<HiddenEntry.LocalTool> =
-    hiddenLocalOptions
-        .filter { it != LocalToolOption.DiffusionMode }
-        .flatMap { option ->
-            localTools.getTools(
-                options = listOf(option),
-                assistant = assistant,
-                hiddenOptions = emptyList(),
-                includeDiffusion = false,
-            ).map { HiddenEntry.LocalTool(it) }
-        }
-
-private fun buildEntries(
-    assistant: Assistant,
-    mcpManager: McpManager,
-    skillManager: SkillManager,
-    localTools: LocalTools,
-    hiddenLocalOptions: List<LocalToolOption>,
-): List<HiddenEntry> {
-    val mcpEntries = mcpManager.getHiddenTools(assistant).map { HiddenEntry.Mcp(it) }
-    val hiddenSkillNames = assistant.hiddenSkills - assistant.enabledSkills
-    val skillEntries = skillManager.listSkills()
-        .filter { it.name in hiddenSkillNames }
-        .map { HiddenEntry.Skill(it) }
-    return mcpEntries + skillEntries + hiddenLocalEntries(assistant, localTools, hiddenLocalOptions)
-}
-
-private fun lookup(
-    entries: List<HiddenEntry>,
+private fun listEntries(
+    controller: DiffusionToolController,
     params: JsonObject,
 ): List<UIMessagePart> {
     val queryTerms = params.string("query")
@@ -198,17 +130,21 @@ private fun lookup(
         ?.filter { it.isNotBlank() }
         .orEmpty()
     val category = params.string("category")?.lowercase()?.takeIf { it.isNotBlank() }
-    val limit = (params["limit"]?.jsonPrimitive?.intOrNull ?: 20).coerceIn(1, MAX_LOOKUP_RESULTS)
+    val limit = (params["limit"]?.jsonPrimitive?.intOrNull ?: 20).coerceIn(1, MAX_LIST_RESULTS)
+    val availableEntries = controller.entries()
+    val availableNames = availableEntries.mapTo(HashSet()) { it.name }
+    // 只报告当前仍在扩散目录中的挂载项；工具被关闭/移除后不能继续显示“已挂载”。
+    val mounted = controller.mountedNames().filterTo(LinkedHashSet()) { it in availableNames }
 
-    val results = entries.asSequence()
+    val entries = availableEntries
+        .asSequence()
         .filter { entry ->
             when {
                 category == null -> true
-                category == "skill" || category == "skills" -> entry is HiddenEntry.Skill
-                category == "mcp" -> entry is HiddenEntry.Mcp
-                category == "local" || category == "tool" || category == "tools" -> entry is HiddenEntry.LocalTool
-                entry is HiddenEntry.Mcp -> entry.binding.serverName.equals(category, ignoreCase = true)
-                else -> false
+                category == "skill" || category == "skills" -> entry.kind == "skill"
+                category == "local" || category == "tool" || category == "tools" -> entry.kind == "local"
+                category == "mcp" -> entry.kind == "mcp"
+                else -> entry.server?.equals(category, ignoreCase = true) == true
             }
         }
         .filter { entry ->
@@ -216,9 +152,9 @@ private fun lookup(
                 append(entry.name)
                 append(' ')
                 append(entry.description)
-                if (entry is HiddenEntry.Mcp) {
+                entry.server?.let { server ->
                     append(' ')
-                    append(entry.binding.serverName)
+                    append(server)
                 }
             }.lowercase()
             queryTerms.all { haystack.contains(it) }
@@ -226,129 +162,24 @@ private fun lookup(
         .take(limit)
         .toList()
 
-    val payload = buildJsonArray {
-        results.forEach { entry ->
-            add(buildJsonObject {
-                put("name", entry.name)
-                put(
-                    "kind",
-                    when (entry) {
-                        is HiddenEntry.Mcp -> "mcp"
-                        is HiddenEntry.Skill -> "skill"
-                        is HiddenEntry.LocalTool -> "local"
-                    },
-                )
-                if (entry is HiddenEntry.Mcp) {
-                    put("server", entry.binding.serverName)
-                }
-                put("description", entry.description)
-            })
-        }
-    }
-    return listOf(UIMessagePart.Text(JsonInstantPretty.encodeToString(payload)))
-}
-
-private fun catalog(entries: List<HiddenEntry>): List<UIMessagePart> {
     val payload = buildJsonObject {
-        put("mcp", buildJsonArray {
-            entries.filterIsInstance<HiddenEntry.Mcp>().forEach { entry ->
-                add(buildJsonObject {
-                    put("name", entry.name)
-                    put("server", entry.binding.serverName)
-                    put("description", entry.description)
-                })
-            }
+        put("mounted", buildJsonArray {
+            mounted.sorted().forEach { add(it) }
         })
-        put("skills", buildJsonArray {
-            entries.filterIsInstance<HiddenEntry.Skill>().forEach { entry ->
+        put("entries", buildJsonArray {
+            entries.forEach { entry ->
                 add(buildJsonObject {
                     put("name", entry.name)
+                    put("kind", entry.kind)
+                    entry.server?.let { put("server", it) }
                     put("description", entry.description)
-                })
-            }
-        })
-        put("local", buildJsonArray {
-            entries.filterIsInstance<HiddenEntry.LocalTool>().forEach { entry ->
-                add(buildJsonObject {
-                    put("name", entry.name)
-                    put("description", entry.description)
+                    put("mounted", entry.name in mounted)
                 })
             }
         })
     }
     return listOf(UIMessagePart.Text(JsonInstantPretty.encodeToString(payload)))
 }
-
-private fun detail(
-    entries: List<HiddenEntry>,
-    params: JsonObject,
-): List<UIMessagePart> {
-    val name = params.string("name") ?: error("name is required for action=detail")
-    val entry = entries.firstOrNull { it.name == name }
-        ?: error("Hidden entry not found: $name")
-    return when (entry) {
-        is HiddenEntry.Mcp -> listOf(
-            UIMessagePart.Text(
-                buildJsonObject {
-                    put("name", entry.name)
-                    put("server", entry.binding.serverName)
-                    put("description", entry.description)
-                    entry.binding.tool.inputSchema?.let { schema ->
-                        put("inputSchema", JsonInstant.encodeToJsonElement(schema))
-                    }
-                }.toString()
-            )
-        )
-
-        is HiddenEntry.Skill -> listOf(UIMessagePart.Text(readSkill(entry.metadata, params.string("path"))))
-
-        is HiddenEntry.LocalTool -> listOf(
-            UIMessagePart.Text(
-                buildJsonObject {
-                    put("name", entry.name)
-                    put("description", entry.description)
-                    entry.tool.parameters()?.let { schema ->
-                        put("inputSchema", JsonInstant.encodeToJsonElement(schema))
-                    }
-                }.toString()
-            )
-        )
-    }
-}
-
-private suspend fun call(
-    entries: List<HiddenEntry>,
-    params: JsonObject,
-    mcpManager: McpManager,
-): List<UIMessagePart> {
-    val name = params.string("name") ?: error("name is required for action=call")
-    val entry = entries.firstOrNull { it.name == name }
-        ?: error("Hidden entry not found: $name")
-    return when (entry) {
-        is HiddenEntry.Mcp -> {
-            val arguments = params["arguments"]?.jsonObject ?: JsonObject(emptyMap())
-            mcpManager.callTool(entry.binding.serverId, entry.binding.tool.name, arguments)
-        }
-
-        is HiddenEntry.Skill -> listOf(UIMessagePart.Text(readSkill(entry.metadata, params.string("path"))))
-
-        is HiddenEntry.LocalTool -> {
-            val arguments = params["arguments"] ?: JsonObject(emptyMap())
-            entry.tool.execute(arguments)
-        }
-    }
-}
-
-private fun readSkill(skill: SkillMetadata, path: String?): String =
-    if (path.isNullOrBlank()) {
-        require(skill.skillFile.exists()) { "Skill '${skill.name}' not found" }
-        SkillFrontmatterParser.extractBody(skill.skillFile.readText())
-    } else {
-        val target = SkillPaths.resolveSkillFile(skill.skillDir, path)
-            ?: error("Path '$path' is outside the skill directory")
-        require(target.exists()) { "File '$path' not found in skill '${skill.name}'" }
-        target.readText()
-    }
 
 private fun JsonObject.string(name: String): String? =
     this[name]?.jsonPrimitive?.contentOrNull

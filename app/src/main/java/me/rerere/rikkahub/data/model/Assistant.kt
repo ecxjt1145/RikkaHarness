@@ -103,11 +103,9 @@ fun Assistant.withMcpToolExposure(
 ): Assistant {
     val key = mcpToolExposureKey(serverId, toolName)
     return copy(
-        mcpToolExposure = if (exposure == McpExposure.DISABLED) {
-            mcpToolExposure - key
-        } else {
-            mcpToolExposure + (key to exposure)
-        }
+        // 工具默认暴露状态来自 McpTool.exposure。删除覆盖项只会回退到默认值，
+        // 无法表达“用户明确关闭这个工具”，因此三个状态都必须写入显式覆盖。
+        mcpToolExposure = mcpToolExposure + (key to exposure)
     )
 }
 

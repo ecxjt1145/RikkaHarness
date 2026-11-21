@@ -1,0 +1,4 @@
+-keep class me.rerere.rikkahub.data.ai.ChatTurnContext { *; }
+-keep class me.rerere.rikkahub.data.ai.ChatRequestFactory { *; }
+-keep class me.rerere.rikkahub.data.ai.tools.ChatToolFactory { *; }
+-keep class me.rerere.rikkahub.data.ai.tools.ChatToolFactory$ChatToolSession { *; }

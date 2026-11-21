@@ -253,7 +253,7 @@ fun CollapsibleTranslationText(
                         onClickCitation = onClickCitation,
                         modifier = Modifier
                             .padding(12.dp)
-                            .animateContentSize()
+                            .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
                     )
                 }
             }

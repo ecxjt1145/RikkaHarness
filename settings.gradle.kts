@@ -9,7 +9,6 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
-        mavenLocal()
         mavenCentral()
         gradlePluginPortal()
         maven("https://repo.itextsupport.com/android")
@@ -25,16 +24,15 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        mavenLocal()
         google()
         mavenCentral()
         maven("https://jitpack.io")
+        mavenLocal()
     }
 }
 
 rootProject.name = "rikkahub"
 include(":app")
-include(":highlight")
 include(":ai")
 include(":search")
 include(":speech")

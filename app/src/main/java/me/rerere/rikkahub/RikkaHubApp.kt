@@ -1,6 +1,9 @@
 package me.rerere.rikkahub
 
+import me.rerere.rikkahub.service.ChatDebugLog
+
 import android.app.Application
+import androidx.multidex.MultiDex
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -26,11 +29,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.rerere.common.android.appTempFolder
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
-import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
-import me.rerere.rikkahub.data.model.repairUploadFileUris
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
@@ -50,7 +51,6 @@ import org.koin.android.ext.android.get
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
 import org.koin.androidx.workmanager.koin.workManagerFactory
-import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import java.io.File
 
@@ -65,6 +65,23 @@ const val MEMORY_DREAM_NOTIFICATION_CHANNEL_ID = "memory_dream"
 class RikkaHubApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // debug 构建有大量 secondary dex；显式安装，避免新加入的 chat 类找不到。
+        MultiDex.install(this)
+        // 诊断：确认聊天核心类在当前安装包/classloader 中可加载。
+        listOf(
+            "me.rerere.rikkahub.data.ai.ChatTurnContext",
+            "me.rerere.rikkahub.data.ai.ChatRequestFactory",
+            "me.rerere.rikkahub.data.ai.tools.ChatToolFactory",
+            "me.rerere.rikkahub.data.ai.tools.ChatToolFactory\$ChatToolSession",
+            "me.rerere.rikkahub.data.ai.tools.DiffusionToolController",
+        ).forEach { className ->
+            try {
+                Class.forName(className, true, classLoader)
+                ChatDebugLog.log(this, "class probe OK $className")
+            } catch (e: Throwable) {
+                ChatDebugLog.log(this, "class probe FAIL $className\n${e.stackTraceToString()}", e)
+            }
+        }
         // Restore files and settings before eager Koin singletons or workers can access them.
         try {
             val restored = runBlocking(Dispatchers.IO) {
@@ -83,18 +100,6 @@ class RikkaHubApp : Application() {
             workManagerFactory()
             modules(appModule, viewModelModule, dataSourceModule, repositoryModule)
         }
-        // 让已启用的 MCP 服务器在应用启动时就开始连接，而不是等聊天页/MCP 页第一次注入。
-        runCatching { GlobalContext.get().get<McpManager>() }
-            .onFailure { Log.e(TAG, "Failed to initialize MCP manager", it) }
-
-        // 修复旧包名/旧设备备份留下的 Avatar/背景 file URI。
-        runCatching {
-            val settingsStore = GlobalContext.get().get<SettingsStore>()
-            val appScope = GlobalContext.get().get<AppScope>()
-            appScope.launch {
-                settingsStore.update { it.repairUploadFileUris(filesDir) }
-            }
-        }.onFailure { Log.e(TAG, "Failed to repair settings file URIs", it) }
         this.createNotificationChannel()
 
         // set cursor window size to 32MB

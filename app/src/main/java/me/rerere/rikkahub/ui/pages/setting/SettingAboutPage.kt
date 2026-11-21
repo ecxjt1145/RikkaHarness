@@ -46,6 +46,7 @@ import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.Earth
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.Github
+import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
@@ -166,7 +167,7 @@ fun SettingAboutPage() {
                         )
 
                         Text(
-                            text = "RikkaHub",
+                            text = "RikkaHarness",
                             style = MaterialTheme.typography.headlineLargeEmphasized.copy(
                                 fontWeight = FontWeight.Black,
                             ),
@@ -220,6 +221,34 @@ fun SettingAboutPage() {
                             leadingContent = { CardGroupIcon(HugeIcons.File02, containerColor = containerColor, contentColor = contentColor) },
                             supportingContent = { Text("https://github.com/rikkahub/rikkahub/blob/master/LICENSE") },
                             headlineContent = { Text(stringResource(R.string.about_page_license)) },
+                        )
+                    }
+                }
+
+                item {
+                    CardGroup {
+                        item(
+                            onClick = { context.openUrl("https://github.com/ecxjt1145/RikkaHarness") },
+                            leadingContent = {
+                                CardGroupIcon(
+                                    HugeIcons.Github,
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            },
+                            supportingContent = { Text("https://github.com/ecxjt1145/RikkaHarness") },
+                            headlineContent = { Text(stringResource(R.string.about_page_harness_github)) },
+                        )
+                        item(
+                            leadingContent = {
+                                CardGroupIcon(
+                                    HugeIcons.InformationCircle,
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            },
+                            supportingContent = { Text(stringResource(R.string.about_page_harness_notice_desc)) },
+                            headlineContent = { Text(stringResource(R.string.about_page_harness_notice_title)) },
                         )
                     }
                 }

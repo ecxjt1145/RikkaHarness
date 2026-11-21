@@ -37,7 +37,10 @@ sealed class LocalToolOption {
     @SerialName("chart_display")
     data object ChartDisplay : LocalToolOption()
 
-    /** 查询并调用被隐藏的 MCP 工具和 Skill。 */
+    @Serializable
+    @SerialName("phone_use")
+    data object PhoneUse : LocalToolOption()
+
     @Serializable
     @SerialName("diffusion_mode")
     data object DiffusionMode : LocalToolOption()

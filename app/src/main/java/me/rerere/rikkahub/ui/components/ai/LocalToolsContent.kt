@@ -40,6 +40,7 @@ private val LOCAL_TOOL_OPTIONS = listOf(
     LocalToolOption.ScreenTime,
     LocalToolOption.Calendar,
     LocalToolOption.ChartDisplay,
+    LocalToolOption.PhoneUse,
 )
 
 /**
@@ -167,6 +168,7 @@ private fun LocalToolOption.titleRes(): Int = when (this) {
     LocalToolOption.ScreenTime -> R.string.assistant_page_local_tools_screen_time_title
     LocalToolOption.Calendar -> R.string.assistant_page_local_tools_calendar_title
     LocalToolOption.ChartDisplay -> R.string.assistant_page_local_tools_chart_display_title
+    LocalToolOption.PhoneUse -> R.string.assistant_page_local_tools_phone_use_title
     LocalToolOption.DiffusionMode -> R.string.assistant_page_local_tools_diffusion_mode_title
 }
 
@@ -180,5 +182,6 @@ private fun LocalToolOption.descriptionRes(): Int = when (this) {
     LocalToolOption.ScreenTime -> R.string.assistant_page_local_tools_screen_time_desc
     LocalToolOption.Calendar -> R.string.assistant_page_local_tools_calendar_desc
     LocalToolOption.ChartDisplay -> R.string.assistant_page_local_tools_chart_display_desc
+    LocalToolOption.PhoneUse -> R.string.assistant_page_local_tools_phone_use_desc
     LocalToolOption.DiffusionMode -> R.string.assistant_page_local_tools_diffusion_mode_desc
 }

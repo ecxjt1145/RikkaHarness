@@ -212,7 +212,7 @@ fun ChatMessage(
                 fadeOut(motionScheme.fastEffectsSpec())
         ) {
             Column(
-                modifier = Modifier.animateContentSize()
+                modifier = Modifier.animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
             ) {
                 ChatMessageActionButtons(
                     message = message,
@@ -339,7 +339,7 @@ private fun MessagePartsBlock(
                 if (block.steps.isNotEmpty()) {
                     val isReasoningOnlyBlock = block.steps.fastAll { it is ThinkingStep.ReasoningStep }
                     ChainOfThought(
-                        modifier = Modifier.animateContentSize(),
+                        modifier = Modifier.animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
                         steps = block.steps,
                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
                         cardColors = CardDefaults.cardColors(
@@ -375,6 +375,9 @@ private fun MessagePartsBlock(
                                     ChatMessageServerToolStep(tool = step.tool)
                                 }
                             }
+                            is ThinkingStep.NoticeStep -> {
+                                ChatMessageNoticeStep(step.notice)
+                            }
                         }
                     }
                 }
@@ -397,7 +400,7 @@ private fun MessagePartsBlock(
                                     // 用户气泡不占满整行，和助手的回复错开
                                     modifier = Modifier
                                         .padding(start = 24.dp)
-                                        .animateContentSize(),
+                                        .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
                                 ) {
                                     MarkdownBlock(
                                         content = part.text.replaceRegexes(
@@ -413,7 +416,7 @@ private fun MessagePartsBlock(
                                     ChatMessageBubble(
                                         role = role,
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                        modifier = Modifier.animateContentSize(),
+                                        modifier = Modifier.animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
                                     ) {
                                         MarkdownBlock(
                                             content = part.text.replaceRegexes(
@@ -433,7 +436,7 @@ private fun MessagePartsBlock(
                                         ),
                                         onClickCitation = handleClickCitation,
                                         modifier = Modifier
-                                            .animateContentSize()
+                                            .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
                                     )
                                 }
                             }

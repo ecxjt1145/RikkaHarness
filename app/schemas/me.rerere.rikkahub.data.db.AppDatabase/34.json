@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 34,
-    "identityHash": "0a15c6e9194a45789d65c7598949bc76",
+    "identityHash": "438ec611a960cf57a4b5ad6c742ff7d8",
     "entities": [
       {
         "tableName": "ConversationEntity",
@@ -280,13 +280,14 @@
         },
         "indices": [
           {
-            "name": "index_message_node_conversation_id",
+            "name": "index_message_node_conversation_id_node_index",
             "unique": false,
             "columnNames": [
-              "conversation_id"
+              "conversation_id",
+              "node_index"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_message_node_conversation_id` ON `${TABLE_NAME}` (`conversation_id`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_message_node_conversation_id_node_index` ON `${TABLE_NAME}` (`conversation_id`, `node_index`)"
           }
         ],
         "foreignKeys": [
@@ -1041,7 +1042,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0a15c6e9194a45789d65c7598949bc76')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '438ec611a960cf57a4b5ad6c742ff7d8')"
     ]
   }
 }

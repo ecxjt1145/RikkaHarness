@@ -16,14 +16,22 @@ import java.io.File
 object SuNamespaceShell {
     private const val FILE_NAME = "mcp_ns_shell.sh"
 
-    fun ensure(context: Context): File {
-        val file = File(context.filesDir, FILE_NAME)
-        val script = """#!/system/bin/sh
-if /system/bin/nsenter -t 1 -m -- true 2>/dev/null; then
-  exec /system/bin/nsenter -t 1 -m -- /system/bin/sh "$@"
+    fun ensure(context: Context, namespacePid: Int = 1): File {
+        val pid = namespacePid.coerceAtLeast(0)
+        val fileName = if (pid == 1) FILE_NAME else "mcp_ns_shell_$pid.sh"
+        val file = File(context.filesDir, fileName)
+        val script = if (pid == 0) {
+            """#!/system/bin/sh
+exec /system/bin/sh "$@"
+"""
+        } else {
+            """#!/system/bin/sh
+if /system/bin/nsenter -t $pid -m -- true 2>/dev/null; then
+  exec /system/bin/nsenter -t $pid -m -- /system/bin/sh "$@"
 fi
 exec /system/bin/sh "$@"
 """
+        }
         return runCatching {
             val current = if (file.isFile) runCatching { file.readText() }.getOrNull() else null
             if (current != script) {

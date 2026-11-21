@@ -1,6 +1,10 @@
-name: Beta Build
+name: Daily Build
 
 on:
+  # 每天 UTC 09:00、18:00 触发（北京时间 17:00、次日 02:00）
+  schedule:
+    - cron: '0 9,18 * * *'
+  # 也支持手动触发
   workflow_dispatch:
 
 jobs:
@@ -38,7 +42,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          submodules: recursive # 拉取子模块
 
       # 与 Android Studio 自带的 JetBrains Runtime 21 保持一致
       - name: Set up JDK
@@ -97,11 +100,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: success()
         with:
-          tag_name: beta               # 固定 tag，每次手动构建覆盖同一个 Beta
-          name: Beta Build
+          tag_name: nightly            # 固定 tag，每晚覆盖同一个「最新每日构建」
+          name: Nightly Build
           prerelease: true
           body: |
-            RikkaHarness beta build（commit `${{ github.sha }}`）
+            自动每日构建（commit `${{ github.sha }}`）
 
             > ⚠️ 开发版本，可能不稳定，仅供测试。
           # mapping.txt 用于还原混淆后的崩溃堆栈，所有 ABI 的 APK 共用这一份

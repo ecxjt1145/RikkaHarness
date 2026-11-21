@@ -48,6 +48,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -733,7 +734,7 @@ private fun McpToolCard(
     ) {
         Column(
             modifier = Modifier
-                .animateContentSize()
+                .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
                 .fillMaxWidth()
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -836,6 +837,11 @@ private fun McpStdioConfigure(
         it.capabilities().rootfs && it.shellStatus == WorkspaceShellStatus.READY.name
     }
     val systemApi = config.workspaceId.isBlank()
+    // 附加组输入框使用本地文本状态：如果直接绑到解析后的 List，用户输入逗号后
+    // 会被立即规范化回 "3003" 而无法继续输入第二个组。
+    var groupsText by remember(config.id) {
+        mutableStateOf(config.processOptions.runAsGroups.joinToString(","))
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         FormItem(
@@ -912,6 +918,168 @@ private fun McpStdioConfigure(
                 label = { Text(stringResource(R.string.setting_mcp_page_stdio_cwd)) },
                 placeholder = { Text(if (systemApi) "留空即可" else "server") },
             )
+        }
+
+        if (systemApi) {
+            HorizontalDivider()
+
+            FormItem(
+                label = { Text(stringResource(R.string.setting_mcp_page_stdio_root_title)) },
+                description = { Text(stringResource(R.string.setting_mcp_page_stdio_root_desc)) },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.setting_mcp_page_stdio_root_switch),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = config.processOptions.runAsRoot,
+                        onCheckedChange = { checked ->
+                            update(
+                                config.copy(
+                                    processOptions = config.processOptions.copy(runAsRoot = checked)
+                                )
+                            )
+                        },
+                    )
+                }
+            }
+
+            if (config.processOptions.runAsRoot) {
+                OutlinedTextField(
+                    value = config.processOptions.runAsUid?.toString().orEmpty(),
+                    onValueChange = { value ->
+                        update(
+                            config.copy(
+                                processOptions = config.processOptions.copy(
+                                    runAsUid = value.trim().takeIf { it.isNotEmpty() }?.toIntOrNull(),
+                                )
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.setting_mcp_page_stdio_custom_uid)) },
+                    placeholder = { Text("留空 = root / 使用 su 参数") },
+                    supportingText = {
+                        Text(stringResource(R.string.setting_mcp_page_stdio_custom_uid_desc))
+                    },
+                    singleLine = true,
+                )
+
+                if (config.processOptions.runAsUid == null) {
+                    OutlinedTextField(
+                        value = config.processOptions.suArguments,
+                        onValueChange = { value ->
+                            update(
+                                config.copy(
+                                    processOptions = config.processOptions.copy(suArguments = value)
+                                )
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.setting_mcp_page_stdio_su_args)) },
+                        placeholder = { Text("-G 3003 -G 9997 10330") },
+                        supportingText = {
+                            Text(stringResource(R.string.setting_mcp_page_stdio_su_args_desc))
+                        },
+                        maxLines = 3,
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = config.processOptions.runAsGid?.toString().orEmpty(),
+                        onValueChange = { value ->
+                            update(
+                                config.copy(
+                                    processOptions = config.processOptions.copy(
+                                        runAsGid = value.trim().takeIf { it.isNotEmpty() }?.toIntOrNull(),
+                                    )
+                                )
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.setting_mcp_page_stdio_custom_gid)) },
+                        placeholder = { Text("留空 = 与 UID 相同") },
+                        singleLine = true,
+                    )
+
+                    OutlinedTextField(
+                        value = groupsText,
+                        onValueChange = { value ->
+                            groupsText = value
+                            update(
+                                config.copy(
+                                    processOptions = config.processOptions.copy(
+                                        runAsGroups = value.split(',')
+                                            .mapNotNull { it.trim().toIntOrNull() }
+                                            .distinct(),
+                                    )
+                                )
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.setting_mcp_page_stdio_custom_groups)) },
+                        placeholder = { Text("3003,9997") },
+                        singleLine = true,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.setting_mcp_page_stdio_grant_dac),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = stringResource(R.string.setting_mcp_page_stdio_grant_dac_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = config.processOptions.grantDacAccess,
+                            onCheckedChange = { checked ->
+                                update(
+                                    config.copy(
+                                        processOptions = config.processOptions.copy(grantDacAccess = checked)
+                                    )
+                                )
+                            },
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = config.processOptions.mountNamespacePid.toString(),
+                    onValueChange = { value ->
+                        value.toIntOrNull()
+                            ?.takeIf { it >= 0 }
+                            ?.let { pid ->
+                                update(
+                                    config.copy(
+                                        processOptions = config.processOptions.copy(
+                                            mountNamespacePid = pid,
+                                        )
+                                    )
+                                )
+                            }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.setting_mcp_page_stdio_namespace_pid)) },
+                    placeholder = { Text("1") },
+                    supportingText = {
+                        Text(stringResource(R.string.setting_mcp_page_stdio_namespace_pid_desc))
+                    },
+                    singleLine = true,
+                )
+            }
         }
     }
 }

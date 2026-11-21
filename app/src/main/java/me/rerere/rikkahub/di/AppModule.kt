@@ -9,6 +9,9 @@ import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.phoneuse.PhoneUseManager
+import me.rerere.rikkahub.privilege.PrivilegeChannelManager
+import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.ChatNotificationManager
 import me.rerere.rikkahub.service.ChatService
@@ -19,6 +22,7 @@ import me.rerere.rikkahub.utils.EmojiData
 import me.rerere.rikkahub.utils.EmojiUtils
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.SoundEffectPlayer
+import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.web.WebServerManager
 import me.rerere.tts.provider.TTSManager
 import org.koin.dsl.module
@@ -31,10 +35,23 @@ val appModule = module {
     }
 
     single {
-        LocalTools(get(), get(), get(), get(), get(), get())
+        PhoneUseManager()
     }
 
+    single {
+        PrivilegeChannelManager(get())
+    }
 
+    single {
+        LocalTools(get(), get(), get(), get(), get(), get(), get(), get(), get())
+    }
+
+    single {
+        UpdateChecker(
+            client = get(),
+            appScope = get(),
+        )
+    }
 
     single {
         AppScope()
@@ -90,6 +107,7 @@ val appModule = module {
             context = get(),
             appScope = get(),
             tracker = get(),
+            phoneUseManager = get(),
             lazyChatService = lazy { get() },
         )
     }
@@ -102,6 +120,14 @@ val appModule = module {
             localTools = get(),
             mcpManager = get(),
             skillManager = get(),
+            workspaceRepository = get(),
+            backgroundShellManager = get(),
+        )
+    }
+
+    single {
+        BackgroundShellManager(
+            context = get(),
             workspaceRepository = get(),
         )
     }
@@ -131,7 +157,8 @@ val appModule = module {
             metaGenerator = get(),
             mcpManager = get(),
             filesManager = get(),
-            folderRepository = get()
+            folderRepository = get(),
+            backgroundShellManager = get(),
         )
     }
 

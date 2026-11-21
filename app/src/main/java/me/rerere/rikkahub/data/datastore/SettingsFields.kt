@@ -27,6 +27,9 @@ internal class SettingsField<T, P : Any>(
         return settings.set(decode(stored))
     }
 
+    /** 把这个字段恢复成 key 不存在时的取值。 */
+    fun reset(settings: Settings): Settings = settings.set(property.get(MISSING_KEY_DEFAULTS))
+
     /** 编码结果为 null 时删除 key。 */
     fun write(preferences: MutablePreferences, settings: Settings) {
         val encoded = encode(property.get(settings))
@@ -113,6 +116,12 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         uuid(OCR_MODEL, Settings::ocrModelId) { copy(ocrModelId = it) },
         plain(OCR_PROMPT, Settings::ocrPrompt) { copy(ocrPrompt = it) },
 
+        // 自动压缩
+        plain(ENABLE_AUTO_COMPRESS, Settings::enableAutoCompress) { copy(enableAutoCompress = it) },
+        plain(AUTO_COMPRESS_THRESHOLD, Settings::autoCompressThreshold) { copy(autoCompressThreshold = it) },
+        json(PHONE_USE_BLOCKED_APPS, Settings::phoneUseBlockedApps) { copy(phoneUseBlockedApps = it) },
+        json(PHONE_USE_PRIVILEGE_CHANNEL, Settings::phoneUsePrivilegeChannel) { copy(phoneUsePrivilegeChannel = it) },
+
         // 提供商
         json(PROVIDERS, Settings::providers) { copy(providers = it) },
 
@@ -169,11 +178,6 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
 
         // 备份提醒
         json(BACKUP_REMINDER_CONFIG, Settings::backupReminderConfig) { copy(backupReminderConfig = it) },
-
-        // 备份文件白名单
-        json(ENABLED_FILE_WHITELIST_PRESETS, Settings::enabledFileWhitelistPresets) {
-            copy(enabledFileWhitelistPresets = it)
-        },
 
         // 赞助提醒
         plain(SPONSOR_ALERT_DISMISSED_AT, Settings::sponsorAlertDismissedAt) { copy(sponsorAlertDismissedAt = it) },

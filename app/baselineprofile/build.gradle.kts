@@ -5,7 +5,11 @@ plugins {
 
 android {
     namespace = "me.rerere.baselineprofile"
-    compileSdk = 37
+    compileSdk {
+        version = release(36) {
+            minorApiLevel = 1
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -14,7 +18,7 @@ android {
 
     defaultConfig {
         minSdk = 28
-        targetSdk = 37
+        targetSdk = 36
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

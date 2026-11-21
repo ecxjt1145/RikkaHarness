@@ -33,6 +33,8 @@ data class ConversationConfig(
     val hiddenSkills: Set<String> = emptySet(),
     val localTools: List<LocalToolOption> = listOf(LocalToolOption.TimeInfo),
     val hiddenLocalTools: List<LocalToolOption> = emptyList(),
+    // 扩散模式中已挂载的隐藏工具/技能名。只属于当前会话，不改变助手的暴露状态。
+    val mountedDiffusionTools: Set<String> = emptySet(),
 )
 
 // 内置搜索是模型的开关，不在助手上，由调用方另行填入
@@ -87,7 +89,8 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
                 } else {
                     // 内置搜索是模型自身的能力，换模型后跟随新模型的开关
                     settings.findModelById(updated.chatModelId)?.tools?.contains(BuiltInTools.Search) == true
-                }
+                },
+                mountedDiffusionTools = config.mountedDiffusionTools,
             ),
             modeInjectionIds = updated.modeInjectionIds,
             lorebookIds = updated.lorebookIds,

@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -107,6 +109,8 @@ internal fun FilesPicker(
     chatModel: Model?,
     state: ChatInputState,
     mcpManager: McpManager,
+    mountedDiffusionTools: Set<String> = emptySet(),
+    onSetDiffusionToolMounted: (String, Boolean) -> Unit = { _, _ -> },
     onCompressContext: (additionalPrompt: String, keepRecentMessages: Int) -> Job,
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateWorkspaceCwd: (String?) -> Unit,
@@ -158,6 +162,8 @@ internal fun FilesPicker(
                 assistant = assistant,
                 servers = settings.mcpServers,
                 mcpManager = mcpManager,
+                mountedDiffusionTools = mountedDiffusionTools,
+                onSetDiffusionToolMounted = onSetDiffusionToolMounted,
                 onUpdateAssistant = onUpdateAssistant,
                 onBack = { page = FilesPickerPage.MAIN },
             )
@@ -189,9 +195,11 @@ internal fun FilesPicker(
                 onBack = { page = FilesPickerPage.SEARCH },
             )
 
+            // 矮屏上放不下时可以滚动，避免底部的压缩对话等入口被挤出屏幕
             FilesPickerPage.MAIN -> Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -290,8 +298,7 @@ internal fun FilesPicker(
                         assistant.quickMessageIds.size +
                             assistant.modeInjectionIds.size +
                             assistant.lorebookIds.size +
-                            assistant.enabledSkills.size +
-                            assistant.hiddenSkills.size
+                            assistant.enabledSkills.size
                     SegmentedListItem(
                         onClick = { page = FilesPickerPage.EXTENSIONS },
                         shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
