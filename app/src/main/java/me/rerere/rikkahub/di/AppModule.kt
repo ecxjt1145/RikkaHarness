@@ -8,6 +8,7 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
+import me.rerere.rikkahub.data.sessionpool.SessionPoolStore
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.privilege.PrivilegeChannelManager
@@ -43,7 +44,11 @@ val appModule = module {
     }
 
     single {
-        LocalTools(get(), get(), get(), get(), get(), get(), get(), get(), get())
+        SessionPoolStore(get())
+    }
+
+    single {
+        LocalTools(get(), get(), get(), get(), get(), get(), get(), get(), get(), get())
     }
 
     single {
@@ -159,6 +164,7 @@ val appModule = module {
             filesManager = get(),
             folderRepository = get(),
             backgroundShellManager = get(),
+            sessionPoolStore = get(),
         )
     }
 

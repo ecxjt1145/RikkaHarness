@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.sync
 
 import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -8,6 +9,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -15,6 +17,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.rikkahub.data.datastore.FileWhitelistPreset
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.migration.SettingsJsonMigrator
@@ -23,6 +26,8 @@ import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.MediaCreationFiles
+import me.rerere.rikkahub.data.model.Avatar
+import me.rerere.rikkahub.data.model.repairUploadFileUris
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
@@ -31,6 +36,28 @@ import java.time.format.DateTimeFormatter
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+
+@Serializable
+private data class BackupWhitelist(
+    val version: Int = 1,
+    val presets: List<FileWhitelistPreset> = emptyList(),
+    val files: List<BackupWhitelistFile> = emptyList(),
+)
+
+@Serializable
+private data class BackupWhitelistFile(
+    val path: String,
+    val reason: String,
+)
+
+private data class WhitelistedFile(
+    val file: File,
+    /** 备份包里的条目路径，如 upload/xxx.png 或 session_pool/messages.json */
+    val entryName: String,
+    val reason: String,
+)
+
+private const val WHITELIST_ENTRY = "whitelist.json"
 
 /** Shared archive format and restore lifecycle for local, WebDAV and S3 backups. */
 class BackupManager(
@@ -47,11 +74,40 @@ class BackupManager(
         val staging = Files.createTempDirectory(context.cacheDir.toPath(), "backup-").toFile()
         try {
             val settings = settingsStore.awaitLoaded()
+            val whitelistedFiles = buildList {
+                if (FileWhitelistPreset.BEAUTIFICATION in settings.enabledFileWhitelistPresets) {
+                    addAll(collectBeautificationFiles(settings))
+                }
+                if (FileWhitelistPreset.SESSION_POOL in settings.enabledFileWhitelistPresets) {
+                    addAll(collectSessionPoolFiles())
+                }
+            }
+            val writtenEntries = mutableSetOf<String>()
+
             ZipOutputStream(FileOutputStream(archive)).use { zip ->
                 zip.putNextEntry(ZipEntry("settings.json"))
                 val settingsJson = json.encodeSettings(settings, settingsStore.launchCountFlow.first())
                 zip.write(settingsJson.toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
+
+                // The manifest is intentionally separate from settings.json: old RK ignores
+                // unknown root entries, while modified RK can restore only this allow-list
+                // when the ordinary "files" option is unchecked.
+                zip.putNextEntry(ZipEntry(WHITELIST_ENTRY))
+                val whitelistJson = json.encodeToString(
+                    BackupWhitelist(
+                        presets = settings.enabledFileWhitelistPresets.toList(),
+                        files = whitelistedFiles.map {
+                            BackupWhitelistFile(
+                                path = it.entryName,
+                                reason = it.reason,
+                            )
+                        },
+                    )
+                )
+                zip.write(whitelistJson.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+
                 if (includeDatabase) {
                     val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
                     DatabaseBackup.createSnapshot(database.openHelper.writableDatabase, snapshot)
@@ -70,8 +126,19 @@ class BackupManager(
                             ) continue
                             val relative = file.relativeTo(directory).invariantSeparatorsPath
                             PendingRestore.resolveInside(directory, relative)
-                            addFile(zip, file, "$folder/$relative")
+                            val entryName = "$folder/$relative"
+                            if (writtenEntries.add(entryName)) {
+                                addFile(zip, file, entryName)
+                            }
                         }
+                    }
+                }
+
+                // Whitelisted files are always included, even when includeFiles is false.
+                for (whitelisted in whitelistedFiles) {
+                    val entryName = whitelisted.entryName
+                    if (writtenEntries.add(entryName)) {
+                        addFile(zip, whitelisted.file, entryName)
                     }
                 }
             }
@@ -96,15 +163,20 @@ class BackupManager(
                     val seen = mutableSetOf<String>()
                     var restoredEntries = 0
                     ZipFile(archive).use { zip ->
+                        val whitelistPaths = if (includeFiles) emptySet() else readWhitelist(zip)
                         for (entry in zip.entries()) {
                             currentCoroutineContext().ensureActive()
                             if (entry.isDirectory) continue
                             val target = when (entry.name) {
                                 "settings.json" -> File(staging, "settings.json")
+                                WHITELIST_ENTRY -> null
                                 DatabaseBackup.ARCHIVE_DATABASE -> if (includeDatabase) stagedDatabase else null
                                 DatabaseBackup.WAL -> if (includeDatabase) stagedWal else null
                                 DatabaseBackup.SHM -> null // Rebuilt by SQLite; never restore shared-memory state.
-                                else -> if (includeFiles && isAttachment(entry.name)) {
+                                else -> if (
+                                    (includeFiles && isAttachment(entry.name)) ||
+                                    (!includeFiles && entry.name in whitelistPaths && isAttachment(entry.name))
+                                ) {
                                     PendingRestore.resolveInside(File(payload, "files"), entry.name)
                                 } else null
                             } ?: continue
@@ -151,6 +223,73 @@ class BackupManager(
             }
         }
 
+    private fun collectBeautificationFiles(settings: Settings): List<WhitelistedFile> {
+        val uploadDir = runCatching {
+            File(context.filesDir, FileFolders.UPLOAD).canonicalFile
+        }.getOrNull() ?: return emptyList()
+        if (!uploadDir.isDirectory) return emptyList()
+
+        val references = buildList<Pair<String?, String>> {
+            add(
+                (settings.displaySetting.userAvatar as? Avatar.Image)?.url to "user_avatar"
+            )
+            settings.assistants.forEach { assistant ->
+                add(
+                    (assistant.avatar as? Avatar.Image)?.url to "assistant_avatar"
+                )
+                add(assistant.background to "assistant_background")
+            }
+        }
+
+        return references.mapNotNull { (rawUrl, reason) ->
+            val raw = rawUrl?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return@mapNotNull null
+            if (uri.scheme != "file") return@mapNotNull null
+            val file = uri.path?.let(::File)?.canonicalFile ?: return@mapNotNull null
+            if (!file.isFile) return@mapNotNull null
+            val relativePath = runCatching {
+                file.relativeTo(uploadDir).invariantSeparatorsPath
+            }.getOrNull()?.takeIf { it.isNotBlank() && it != ".." && !it.startsWith("../") }
+                ?: return@mapNotNull null
+            WhitelistedFile(
+                file = file,
+                entryName = "upload/$relativePath",
+                reason = reason,
+            )
+        }.distinctBy { it.entryName }
+    }
+
+    /** 会话池跨会话消息：filesDir/session_pool 下的 JSON 落盘文件。 */
+    private fun collectSessionPoolFiles(): List<WhitelistedFile> {
+        val dir = File(context.filesDir, FileFolders.SESSION_POOL)
+        if (!dir.isDirectory) return emptyList()
+        return dir.listFiles().orEmpty()
+            .filter { it.isFile && it.extension == "json" }
+            .map { file ->
+                WhitelistedFile(
+                    file = file,
+                    entryName = "${FileFolders.SESSION_POOL}/${file.name}",
+                    reason = "session_pool_messages",
+                )
+            }
+    }
+
+    private fun readWhitelist(zip: ZipFile): Set<String> {
+        val entry = zip.getEntry(WHITELIST_ENTRY) ?: return emptySet()
+        val manifest = runCatching {
+            zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { reader ->
+                json.decodeFromString<BackupWhitelist>(reader.readText())
+            }
+        }.getOrElse { error ->
+            throw IllegalArgumentException("Invalid backup whitelist: ${error.message}", error)
+        }
+        return manifest.files.map { file ->
+            val path = file.path
+            require(isAttachment(path)) { "Invalid backup whitelist path: $path" }
+            path
+        }.toSet()
+    }
+
     private fun isAttachment(name: String): Boolean {
         val folder = name.substringBefore('/')
         if (folder !in ATTACHMENT_FOLDERS || '/' !in name) return false
@@ -168,7 +307,13 @@ class BackupManager(
 
     companion object {
         private val ATTACHMENT_FOLDERS =
-            listOf(FileFolders.UPLOAD, FileFolders.SKILLS, FileFolders.FONTS, FileFolders.MEDIA_CREATION)
+            listOf(
+                FileFolders.UPLOAD,
+                FileFolders.SKILLS,
+                FileFolders.FONTS,
+                FileFolders.MEDIA_CREATION,
+                FileFolders.SESSION_POOL,
+            )
 
         /** Backed up with their subdirectories; the other folders only contain top-level files. */
         private val NESTED_ATTACHMENT_FOLDERS = setOf(FileFolders.SKILLS, FileFolders.MEDIA_CREATION)
@@ -194,9 +339,11 @@ class BackupManager(
         /** Must finish before Koin, Room, SettingsStore or any background consumers are initialized. */
         suspend fun applyPendingRestore(context: Context, json: Json): Boolean = withContext(Dispatchers.IO) {
             pendingRestore(context).apply { settingsJson ->
+                val settings = json.decodeFromString<Settings>(settingsJson)
                 SettingsStore.restoreBeforeInitialization(
                     context = context,
-                    settings = json.decodeFromString<Settings>(settingsJson),
+                    // 备份里的头像/背景是原设备/原包名的绝对 file URI，恢复后要重写到当前 files/upload
+                    settings = settings.repairUploadFileUris(context.filesDir),
                     launchCount = json.launchCountOf(settingsJson),
                 )
             }

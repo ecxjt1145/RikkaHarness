@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -109,6 +110,12 @@ fun ProviderConfigure(
                 onCheckedChange = { onEdit(provider.copyProvider(enabled = it)) },
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_enable)) },
             )
+            switchItem(
+                checked = provider.streamOutput,
+                onCheckedChange = { onEdit(provider.withStreamOutput(it)) },
+                supportingContent = { Text(stringResource(R.string.assistant_page_stream_output_desc)) },
+                headlineContent = { Text(stringResource(R.string.assistant_page_stream_output)) },
+            )
         }
 
         when (provider) {
@@ -153,19 +160,19 @@ fun ProviderSetting.convertTo(type: KClass<out ProviderSetting>): ProviderSettin
             id = this.id, enabled = this.enabled, name = this.name, models = this.models,
             customHeaders = this.customHeaders, builtIn = this.builtIn,
             description = this.description, shortDescription = this.shortDescription,
-            apiKey = apiKey, baseUrl = convertedBaseUrl
+            apiKey = apiKey, baseUrl = convertedBaseUrl, streamOutput = this.streamOutput
         )
         ProviderSetting.Google::class -> ProviderSetting.Google(
             id = this.id, enabled = this.enabled, name = this.name, models = this.models,
             customHeaders = this.customHeaders, builtIn = this.builtIn,
             description = this.description, shortDescription = this.shortDescription,
-            apiKey = apiKey, baseUrl = convertedBaseUrl
+            apiKey = apiKey, baseUrl = convertedBaseUrl, streamOutput = this.streamOutput
         )
         ProviderSetting.Claude::class -> ProviderSetting.Claude(
             id = this.id, enabled = this.enabled, name = this.name, models = this.models,
             customHeaders = this.customHeaders, builtIn = this.builtIn,
             description = this.description, shortDescription = this.shortDescription,
-            apiKey = apiKey, baseUrl = convertedBaseUrl
+            apiKey = apiKey, baseUrl = convertedBaseUrl, streamOutput = this.streamOutput
         )
         else -> error("Unsupported provider type: $type")
     }
@@ -233,6 +240,14 @@ private fun String.normalizePath(): String {
 
 private fun String.isValidBaseUrl(): Boolean = this.toHttpUrlOrNull() != null
 
+/** Google Base URL 规范化：去尾斜杠、误带的 /models、补齐 /v1beta */
+internal fun normalizeGoogleBaseUrl(input: String): String {
+    var url = input.trim().trimEnd('/')
+    if (url.endsWith("/models")) url = url.removeSuffix("/models").trimEnd('/')
+    if (url.isNotEmpty() && !url.endsWith("/v1beta")) url = "$url/v1beta"
+    return url
+}
+
 private const val OPENAI_OFFICIAL_HOST = "api.openai.com"
 private const val GOOGLE_OFFICIAL_HOST = "generativelanguage.googleapis.com"
 private const val CLAUDE_OFFICIAL_HOST = "api.anthropic.com"
@@ -257,14 +272,21 @@ private fun CardGroupScope.textFieldItem(
     monospace: Boolean = false,
     supportingText: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
+    onFocusLost: (() -> Unit)? = null,
 ) = formItem(
     headlineContent = { Text(stringResource(label)) },
 ) {
     var visible by remember { mutableStateOf(false) }
+    var hadFocus by remember { mutableStateOf(false) }
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { state ->
+                if (hadFocus && !state.isFocused) onFocusLost?.invoke()
+                hadFocus = state.isFocused
+            },
         enabled = enabled,
         isError = isError,
         minLines = minLines,
@@ -601,6 +623,9 @@ private fun ProviderConfigureGoogle(
                 } else null,
                 trailingIcon = resetBaseUrlButton(provider) {
                     onEdit(provider.copy(baseUrl = provider.defaultBaseUrlForReset()))
+                },
+                onFocusLost = {
+                    onEdit(provider.copy(baseUrl = normalizeGoogleBaseUrl(provider.baseUrl)))
                 },
             )
         }

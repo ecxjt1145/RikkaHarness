@@ -37,6 +37,7 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.backup.BackupVM
 import me.rerere.rikkahub.ui.pages.backup.components.BackupActionIcon
 import me.rerere.rikkahub.ui.pages.backup.components.backupContentItem
+import me.rerere.rikkahub.ui.pages.backup.components.fileWhitelistItem
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -52,6 +53,7 @@ fun ImportExportTab(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val selectedBackupItems by vm.localBackupItems.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     var isExporting by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
     var showImportConfirmDialog by remember { mutableStateOf(false) }
@@ -216,6 +218,10 @@ fun ImportExportTab(
                     WebDavConfig.BackupItem.FILES -> stringResource(R.string.backup_page_files)
                 }
             }
+            fileWhitelistItem(
+                selected = settings.enabledFileWhitelistPresets,
+                onPresetChange = vm::updateFileWhitelistPreset,
+            )
             item(
                 onClick = if (!isExporting) {
                     {

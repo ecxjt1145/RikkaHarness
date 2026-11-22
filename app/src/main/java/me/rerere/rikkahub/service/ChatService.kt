@@ -81,6 +81,13 @@ import me.rerere.rikkahub.data.model.withoutConversationFields
 import me.rerere.rikkahub.data.model.withoutUnresumableToolCalls
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
+import me.rerere.rikkahub.data.sessionpool.AutoReturnMode
+import me.rerere.rikkahub.data.sessionpool.ReturnToSender
+import me.rerere.rikkahub.data.sessionpool.SessionPoolMessage
+import me.rerere.rikkahub.data.sessionpool.SessionPoolStore
+import me.rerere.rikkahub.data.sessionpool.memberOf
+import me.rerere.rikkahub.data.sessionpool.shouldReturnToSender
+import me.rerere.rikkahub.data.sessionpool.sessionPoolOf
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
 import java.net.ConnectException
@@ -92,6 +99,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.uuid.Uuid
 
 private const val TAG = "ChatService"
+private const val MAX_SESSION_POOL_NOTICE_QUEUE = 5
 
 data class ChatError(
     val id: Uuid = Uuid.random(),
@@ -120,6 +128,7 @@ class ChatService(
     private val filesManager: FilesManager,
     private val folderRepository: FolderRepository,
     private val backgroundShellManager: BackgroundShellManager,
+    private val sessionPoolStore: SessionPoolStore,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
     private class ReplyTarget(val history: List<UIMessage>, val nodeId: Uuid) {
@@ -240,8 +249,132 @@ class ChatService(
         appScope.launch {
             // 先压缩再处理收件箱：压缩任务结束时会再回到这里
             if (cause == null && launchAutoCompressIfNeeded(session) != null) return@launch
+            if (cause == null) {
+                tryAutoReturn(session)
+            } else {
+                session.lastFinishReason = null
+            }
             dispatchInbox(session.id)
         }
+    }
+
+    /**
+     * 接收方 turn 正常结束后，把最终文本自动投回发起方（会话池自动回传）。
+     * 三层决策已由 shouldReturnToSender 实现；这里额外做 finishReason、空文本、
+     * 目标离开池与每小时熔断校验。
+     */
+    private suspend fun tryAutoReturn(session: ConversationSession) {
+        val reason = session.lastFinishReason
+        session.lastFinishReason = null
+        if (reason != AgentFinishReason.Completed) return
+
+        val pending = sessionPoolStore.pendingReplyFor(session.id) ?: return
+        val settings = settingsStore.awaitLoaded()
+        val pool = settings.sessionPools.firstOrNull { it.id == pending.poolId } ?: run {
+            sessionPoolStore.markFailed(pending.id, "pool_deleted")
+            return
+        }
+        // 池可能已关闭自动回传，或消息被显式关闭
+        if (!shouldReturnToSender(pool.autoReturnEnabled, pending)) {
+            sessionPoolStore.setAwaitingReply(setOf(pending.id), false)
+            return
+        }
+        // 目标会话必须仍在该池中且未离开
+        val sender = pool.members.firstOrNull {
+            it.conversationId == pending.fromConversationId && it.active
+        }
+        if (sender == null) {
+            sessionPoolStore.markFailed(pending.id, "sender_left_pool")
+            return
+        }
+        val me = pool.memberOf(session.id) ?: run {
+            sessionPoolStore.markFailed(pending.id, "receiver_left_pool")
+            return
+        }
+        val content = pickAutoReturnContent(session.state.value.currentMessages)
+        if (content == null) {
+            // 没有可回传的最终文本：放弃，避免把半成品送回去
+            sessionPoolStore.setAwaitingReply(setOf(pending.id), false)
+            return
+        }
+        // 每小时熔断：超过上限自动关闭该池的自动回传，避免失控烧额度
+        if (!sessionPoolStore.tryRecordAutoReturn(pool.id)) {
+            settingsStore.update { latest ->
+                latest.copy(
+                    sessionPools = latest.sessionPools.map { p ->
+                        if (p.id == pool.id) p.copy(autoReturnEnabled = false) else p
+                    }
+                )
+            }
+            Log.w(TAG, "auto-return hourly limit reached for pool=${pool.id}, disabled")
+            sessionPoolStore.setAwaitingReply(setOf(pending.id), false)
+            return
+        }
+
+        // 回传投递方式：消息级覆盖 > 池级默认 > 跟随原消息 mode
+        val poolDefaultMode = pool.autoReturnMode
+        val replyMode = when (pending.autoReturnMode) {
+            AutoReturnMode.ACTIVE -> "active"
+            AutoReturnMode.PASSIVE -> "passive"
+            AutoReturnMode.INHERIT -> when (poolDefaultMode) {
+                AutoReturnMode.ACTIVE -> "active"
+                AutoReturnMode.PASSIVE -> "passive"
+                AutoReturnMode.INHERIT -> pending.mode
+            }
+        }
+
+        val reply = SessionPoolMessage(
+            poolId = pool.id,
+            fromConversationId = session.id,
+            fromTag = me.tag,
+            toConversationId = pending.fromConversationId,
+            toTag = pending.fromTag,
+            content = content,
+            mode = replyMode,
+            returnToSender = ReturnToSender.OFF,
+            isAutoReply = true,
+            hopCount = pending.hopCount + 1,
+            replyToMessageId = pending.id,
+        )
+        if (reply.hopCount > 1) {
+            Log.w(TAG, "auto-return hop limit reached, dropping message=${pending.id}")
+            sessionPoolStore.setAwaitingReply(setOf(pending.id), false)
+            return
+        }
+        sessionPoolStore.append(reply)
+        sessionPoolStore.markReplied(pending.id)
+
+        if (reply.mode == "active") {
+            val posted = runCatching {
+                postSessionPoolNotice(
+                    conversationId = reply.toConversationId,
+                    key = "session_pool_auto:${reply.id}",
+                    notice = UIMessagePart.Notice(
+                        title = "Session pool · Auto return · ${reply.fromTag}",
+                        text = "Auto return from session '${reply.fromTag}' in pool '${pool.name}':\n\n$content",
+                    ),
+                )
+            }.getOrDefault(false)
+            if (!posted) {
+                Log.w(TAG, "auto-return notice queue full, reply kept passive message=${reply.id}")
+            }
+        }
+    }
+
+    /** 只取最终 assistant 的 Text parts；最后一条为空时向前找最近一条非空文本。 */
+    private fun pickAutoReturnContent(messages: List<UIMessage>): String? {
+        fun textOf(message: UIMessage): String = message.parts
+            .filterIsInstance<UIMessagePart.Text>()
+            .joinToString("\n") { it.text }
+            .trim()
+
+        val assistants = messages.filter { it.role == MessageRole.ASSISTANT }
+        assistants.lastOrNull()?.let { last ->
+            textOf(last).takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return assistants.asReversed()
+            .mapNotNull { message -> textOf(message).takeIf { it.isNotBlank() } }
+            .firstOrNull()
     }
 
     // 保留 UI/Web 的入口，生命周期和状态查询统一交给 SessionManager。
@@ -476,6 +609,21 @@ class ChatService(
         dispatchInbox(conversationId)
     }
 
+    /**
+     * 会话池消息专用通知入口：收件箱里积压的通知过多时拒绝投递（保持 passive），
+     * 防止 auto-return / active 消息无限堆积。返回 false 表示未注入。
+     */
+    fun postSessionPoolNotice(conversationId: Uuid, key: String, notice: UIMessagePart.Notice): Boolean {
+        val session = sessionManager.getOrCreate(conversationId)
+        if (session.inbox.state.value.notices.size >= MAX_SESSION_POOL_NOTICE_QUEUE) {
+            Log.w(TAG, "session pool notice queue full for conversation=$conversationId, keep passive")
+            return false
+        }
+        session.inbox.post(key, notice)
+        dispatchInbox(conversationId)
+        return true
+    }
+
     /** 会话空闲时从收件箱开始下一轮：先发用户输入，只剩通知时单独开一轮 */
     private fun dispatchInbox(conversationId: Uuid): Job? {
         val session = sessionManager.get(conversationId) ?: return null
@@ -699,6 +847,7 @@ class ChatService(
     private suspend fun runTurn(session: ConversationSession, regenerateNodeId: Uuid? = null): TurnResult {
         ChatDebugLog.log(context, "runTurn start conversation=${session.id} regenerate=$regenerateNodeId")
         val conversationId = session.id
+        session.lastFinishReason = null
         // 先清理上一轮状态；确定历史后，仅为真正的续写恢复消息 ID。
         session.replyMessageId.value = null
         // 生成开始前失败时通知只用来取消 Live Update，用不到发送者名称
@@ -816,6 +965,7 @@ class ChatService(
             }
 
             val reason = checkNotNull(finishReason)
+            session.lastFinishReason = reason
             // 等待审批时这一轮还没结束，标题、建议和记忆整理等审批之后再做
             if (reason !is AgentFinishReason.AwaitingApproval) {
                 sessionManager.launchWithSession(conversationId) { generateTitle(conversationId) }

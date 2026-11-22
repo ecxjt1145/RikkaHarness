@@ -42,6 +42,10 @@ sealed class LocalToolOption {
     data object PhoneUse : LocalToolOption()
 
     @Serializable
+    @SerialName("session_pool")
+    data object SessionPool : LocalToolOption()
+
+    @Serializable
     @SerialName("diffusion_mode")
     data object DiffusionMode : LocalToolOption()
 }

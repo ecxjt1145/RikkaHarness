@@ -55,6 +55,8 @@ sealed class ProviderSetting {
     abstract val name: String
     abstract val models: List<Model>
     abstract val customHeaders: List<CustomHeader>
+    /** 是否对聊天请求使用流式输出（供应商级别） */
+    abstract var streamOutput: Boolean
 
     abstract val builtIn: Boolean
     abstract val description:
@@ -73,6 +75,14 @@ sealed class ProviderSetting {
 
     fun moveMove(from: Int, to: Int): ProviderSetting =
         copyProvider(models = models.toMutableList().apply { add(to, removeAt(from)) })
+
+    fun withStreamOutput(enabled: Boolean): ProviderSetting = when (this) {
+        is OpenAI -> copy(streamOutput = enabled)
+        is Google -> copy(streamOutput = enabled)
+        is Claude -> copy(streamOutput = enabled)
+        is ChatGPT -> copy(streamOutput = enabled)
+        is Grok -> copy(streamOutput = enabled)
+    }
 
     abstract fun copyProvider(
         id: Uuid = this.id,
@@ -94,6 +104,7 @@ sealed class ProviderSetting {
         override var models: List<Model> = emptyList(),
         override val quotaQuery: QuotaQuery = QuotaQuery(),
         override val customHeaders: List<CustomHeader> = emptyList(),
+        override var streamOutput: Boolean = true,
         @Transient override val builtIn: Boolean = false,
         @Transient override val description: @Composable (() -> Unit) = {},
         @Transient override val shortDescription: @Composable (() -> Unit) = {},
@@ -139,6 +150,7 @@ sealed class ProviderSetting {
         override val quotaQuery: QuotaQuery =
             QuotaQuery(headers = listOf(CustomHeader("x-goog-api-key", "{{apiKey}}"))),
         override val customHeaders: List<CustomHeader> = emptyList(),
+        override var streamOutput: Boolean = true,
         @Transient override val builtIn: Boolean = false,
         @Transient override val description: @Composable (() -> Unit) = {},
         @Transient override val shortDescription: @Composable (() -> Unit) = {},
@@ -186,6 +198,7 @@ sealed class ProviderSetting {
         override var models: List<Model> = emptyList(),
         override val quotaQuery: QuotaQuery = QuotaQuery(headers = listOf(CustomHeader("x-api-key", "{{apiKey}}"))),
         override val customHeaders: List<CustomHeader> = emptyList(),
+        override var streamOutput: Boolean = true,
         @Transient override val builtIn: Boolean = false,
         @Transient override val description: @Composable (() -> Unit) = {},
         @Transient override val shortDescription: @Composable (() -> Unit) = {},
@@ -253,6 +266,7 @@ sealed class ProviderSetting {
         override val name: String = "ChatGPT",
         override val models: List<Model> = emptyList(),
         override val customHeaders: List<CustomHeader> = emptyList(),
+        override var streamOutput: Boolean = true,
         @Transient override val builtIn: Boolean = false,
         @Transient override val description: @Composable (() -> Unit) = {},
         @Transient override val shortDescription: @Composable (() -> Unit) = {},
@@ -291,6 +305,7 @@ sealed class ProviderSetting {
         override val name: String = "Grok",
         override val models: List<Model> = emptyList(),
         override val customHeaders: List<CustomHeader> = emptyList(),
+        override var streamOutput: Boolean = true,
         @Transient override val builtIn: Boolean = false,
         @Transient override val description: @Composable (() -> Unit) = {},
         @Transient override val shortDescription: @Composable (() -> Unit) = {},

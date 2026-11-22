@@ -22,7 +22,10 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.util.json
+import me.rerere.common.http.jsonArrayOrNull
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.jsonPrimitiveOrNull
+import me.rerere.common.http.stringOrNull
 import kotlin.time.Clock
 
 internal class GoogleStreamDecoder(
@@ -38,17 +41,19 @@ internal class GoogleStreamDecoder(
         if (finished) return DecodeResult(completed = true)
         if (event.data == "[DONE]") return DecodeResult(finish(), completed = true)
 
-        val jsonData = json.parseToJsonElement(event.data).jsonObject
-        val blockedReason = jsonData["promptFeedback"]?.jsonObject
-            ?.get("blockReason")?.jsonPrimitiveOrNull?.contentOrNull
+        // 非法/非 JSON 帧直接跳过，避免中断整条流
+        val jsonData = runCatching { json.parseToJsonElement(event.data).jsonObjectOrNull }.getOrNull()
+            ?: return DecodeResult(emptyList())
+        val blockedReason = jsonData["promptFeedback"]?.jsonObjectOrNull?.stringOrNull("blockReason")
         if (blockedReason != null) error("Prompt feedback: $blockedReason")
 
         val chunks = buildList {
             parseUsage(jsonData["usageMetadata"] as? JsonObject)?.let { add(StreamChunk.Usage(it)) }
-            val candidate = jsonData["candidates"]?.jsonArray?.firstOrNull()?.jsonObject ?: return@buildList
-            candidate["finishReason"]?.jsonPrimitive?.contentOrNull?.let { finishReason = it }
-            val content = candidate["content"]?.jsonObject ?: return@buildList
-            val message = parseMessage(content, candidate["groundingMetadata"] as? JsonObject)
+            val candidate = jsonData["candidates"]?.jsonArrayOrNull?.firstOrNull()?.jsonObjectOrNull
+                ?: return@buildList
+            candidate.stringOrNull("finishReason")?.let { finishReason = it }
+            val content = candidate["content"]?.jsonObjectOrNull ?: return@buildList
+            val message = parseMessage(content, candidate["groundingMetadata"]?.jsonObjectOrNull)
             addAll(streamState.append(message, responseId))
         }
         return DecodeResult(chunks)
@@ -64,29 +69,29 @@ internal class GoogleStreamDecoder(
 
     private fun parseMessage(content: JsonObject, groundingMetadata: JsonObject?): UIMessage = UIMessage(
         role = MessageRole.ASSISTANT,
-        parts = content["parts"]?.jsonArray?.mapIndexedNotNull { index, part ->
-            parsePart(part.jsonObject, index)
+        parts = content["parts"]?.jsonArrayOrNull?.mapIndexedNotNull { index, part ->
+            part.jsonObjectOrNull?.let { parsePart(it, index) }
         }.orEmpty(),
         annotations = parseAnnotations(groundingMetadata),
     )
 
     private fun parsePart(part: JsonObject, index: Int): UIMessagePart? = when {
         part.containsKey("text") -> {
-            val text = part["text"]?.jsonPrimitive?.contentOrNull ?: ""
+            val text = part.stringOrNull("text") ?: ""
             val metadata = part.toGoogleThoughtMetadata()
-            if (part["thought"]?.jsonPrimitive?.booleanOrNull == true) {
+            if (part["thought"]?.jsonPrimitiveOrNull?.booleanOrNull == true) {
                 UIMessagePart.Reasoning(text, Clock.System.now(), null, metadata)
             } else {
                 UIMessagePart.Text(text, metadata)
             }
         }
         part.containsKey("functionCall") -> {
-            val functionCall = part["functionCall"]!!.jsonObject
-            val toolCallId = functionCall["id"]?.jsonPrimitive?.contentOrNull
+            val functionCall = part["functionCall"]?.jsonObjectOrNull ?: return null
+            val toolCallId = functionCall.stringOrNull("id")
                 ?: "$responseId:tool-${++toolSequence}"
             UIMessagePart.Tool(
                 toolCallId = toolCallId,
-                toolName = functionCall["name"]?.jsonPrimitive?.contentOrNull ?: "",
+                toolName = functionCall.stringOrNull("name") ?: "",
                 input = functionCall["args"]?.let(json::encodeToString) ?: "",
                 output = emptyList(),
                 metadata = GoogleThoughtMetadata(
@@ -96,11 +101,11 @@ internal class GoogleStreamDecoder(
         }
 
         part.containsKey("toolCall") -> {
-            val toolCall = part["toolCall"]!!.jsonObject
+            val toolCall = part["toolCall"]?.jsonObjectOrNull ?: return null
             UIMessagePart.ServerTool(
-                toolCallId = toolCall["id"]?.jsonPrimitive?.contentOrNull
+                toolCallId = toolCall.stringOrNull("id")
                     ?: "$responseId:server-tool-${++toolSequence}",
-                toolName = toolCall["toolType"]?.jsonPrimitive?.contentOrNull ?: "",
+                toolName = toolCall.stringOrNull("toolType") ?: "",
                 input = toolCall["args"],
                 status = ServerToolStatus.IN_PROGRESS,
                 metadata = ServerToolMetadata(
@@ -112,11 +117,11 @@ internal class GoogleStreamDecoder(
         }
 
         part.containsKey("toolResponse") -> {
-            val toolResponse = part["toolResponse"]!!.jsonObject
+            val toolResponse = part["toolResponse"]?.jsonObjectOrNull ?: return null
             UIMessagePart.ServerTool(
-                toolCallId = toolResponse["id"]?.jsonPrimitive?.contentOrNull
+                toolCallId = toolResponse.stringOrNull("id")
                     ?: "$responseId:server-tool-${++toolSequence}",
-                toolName = toolResponse["toolType"]?.jsonPrimitive?.contentOrNull ?: "",
+                toolName = toolResponse.stringOrNull("toolType") ?: "",
                 output = toolResponse["response"],
                 status = ServerToolStatus.COMPLETED,
                 metadata = ServerToolMetadata(
@@ -127,14 +132,14 @@ internal class GoogleStreamDecoder(
             )
         }
         part.containsKey("inlineData") -> {
-            val inlineData = part["inlineData"]!!.jsonObject
-            val mimeType = inlineData["mimeType"]?.jsonPrimitive?.contentOrNull ?: "image/png"
+            val inlineData = part["inlineData"]?.jsonObjectOrNull ?: return null
+            val mimeType = inlineData.stringOrNull("mimeType") ?: "image/png"
             require(mimeType.startsWith("image/")) { "Only image mime type is supported" }
-            if (part["thought"]?.jsonPrimitive?.booleanOrNull == true) {
+            if (part["thought"]?.jsonPrimitiveOrNull?.booleanOrNull == true) {
                 UIMessagePart.Reasoning("[Draft Image]\n", Clock.System.now(), null)
             } else {
                 UIMessagePart.Image(
-                    url = "data:$mimeType;base64,${inlineData["data"]?.jsonPrimitive?.contentOrNull ?: ""}",
+                    url = "data:$mimeType;base64,${inlineData.stringOrNull("data") ?: ""}",
                     metadata = part.toGoogleThoughtMetadata(),
                 )
             }
@@ -147,10 +152,10 @@ internal class GoogleStreamDecoder(
     }
 
     private fun parseAnnotations(metadata: JsonObject?): List<UIMessageAnnotation> =
-        metadata?.get("groundingChunks")?.jsonArray.orEmpty().mapNotNull { chunk ->
-            val web = chunk.jsonObject["web"]?.jsonObject ?: return@mapNotNull null
-            val url = web["uri"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            val title = web["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        metadata?.get("groundingChunks")?.jsonArrayOrNull.orEmpty().mapNotNull { chunk ->
+            val web = chunk.jsonObjectOrNull?.get("web")?.jsonObjectOrNull ?: return@mapNotNull null
+            val url = web.stringOrNull("uri") ?: return@mapNotNull null
+            val title = web.stringOrNull("title") ?: return@mapNotNull null
             UIMessageAnnotation.UrlCitation(title, url)
         }
 

@@ -22,6 +22,8 @@ import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
+import me.rerere.ai.agent.expandNotices
+import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.OcrTransformer
 import me.rerere.rikkahub.data.ai.transformers.OutputMessageTransformer
@@ -151,7 +153,7 @@ class ChatRequestFactory(
             messages = messages,
             tools = turn.tools,
             toolsProvider = { turn.toolSession.tools() },
-            stream = turn.assistant.streamOutput,
+            stream = turn.providerSetting.streamOutput,
             retry = turn.settings.retryPolicy(),
         )
         val hooks = object : AgentHooks {
@@ -246,7 +248,7 @@ class ChatRequestFactory(
             if (system.isNotBlank()) {
                 add(UIMessage.system(prompt = system).copy(isSynthetic = true))
             }
-            addAll(messages.limitContext(assistant.contextMessageLimit))
+            addAll(messages.limitContext(assistant.contextMessageLimit).withContinuationHint())
         }.transforms(
             transformers = inputTransformers,
             context = context,
@@ -255,7 +257,7 @@ class ChatRequestFactory(
             settings = turn.settings,
             processingStatus = processingStatus,
             workspaceCwd = turn.workspaceCwd,
-        )
+        ).expandNotices()
         val params = TextGenerationParams(
             model = turn.model,
             temperature = assistant.temperature,
@@ -274,6 +276,24 @@ class ChatRequestFactory(
             sessionId = turn.conversationId.toString(),
         )
         return StepRequest(requestMessages, params)
+    }
+}
+
+private const val CONTINUATION_HINT =
+    "The conversation history before this point was replaced by the summary above. " +
+        "If a task was in progress, continue it from where it left off: do not reply to the summary itself, " +
+        "and do not ask the user to repeat anything."
+
+/**
+ * 检查点后面不是用户消息时（一轮中途压缩，后面直接是助手的回复或什么都没有），告诉模型接着干活，
+ * 否则它会把摘要当成用户发来的内容去回应。
+ */
+internal fun List<UIMessage>.withContinuationHint(): List<UIMessage> {
+    val index = indexOfLast { it.isContextCheckpoint }
+    if (index < 0 || getOrNull(index + 1)?.role == MessageRole.USER) return this
+    val checkpoint = this[index]
+    return toMutableList().also {
+        it[index] = checkpoint.copy(parts = checkpoint.parts + UIMessagePart.Text(CONTINUATION_HINT))
     }
 }
 

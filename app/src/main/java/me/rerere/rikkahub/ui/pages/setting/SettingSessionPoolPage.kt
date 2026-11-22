@@ -1,0 +1,983 @@
+package me.rerere.rikkahub.ui.pages.setting
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.hugeicons.stroke.Chat01
+import me.rerere.hugeicons.stroke.Delete02
+import me.rerere.hugeicons.stroke.MessageMultiple01
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.SessionPoolConfig
+import me.rerere.rikkahub.data.datastore.SessionPoolMember
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.sessionpool.AutoReturnMode
+import me.rerere.rikkahub.data.sessionpool.SessionPoolStore
+import me.rerere.rikkahub.ui.components.ai.AssistantPicker
+import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.Greeting
+import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.UIAvatar
+import me.rerere.rikkahub.ui.theme.CustomColors
+import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
+import kotlin.uuid.Uuid
+
+class SessionPoolVM(
+    private val settingsStore: SettingsStore,
+    private val conversationRepository: ConversationRepository,
+    private val sessionPoolStore: SessionPoolStore,
+) : ViewModel() {
+    val settings = settingsStore.settingsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = settingsStore.settingsFlow.value,
+    )
+
+    fun save(pool: SessionPoolConfig) {
+        viewModelScope.launch {
+            settingsStore.update { settings ->
+                val exists = settings.sessionPools.any { it.id == pool.id }
+                settings.copy(
+                    sessionPools = if (exists) {
+                        settings.sessionPools.map { if (it.id == pool.id) pool else it }
+                    } else {
+                        settings.sessionPools + pool
+                    }
+                )
+            }
+        }
+    }
+
+    fun delete(poolId: Uuid) {
+        viewModelScope.launch {
+            sessionPoolStore.clearAwaitingForPool(poolId)
+            settingsStore.update { settings ->
+                settings.copy(sessionPools = settings.sessionPools.filterNot { it.id == poolId })
+            }
+        }
+    }
+}
+
+/** 设置 → 会话池页面（配置入口；工具开关在扩展管理 → 工具管理） */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingSessionPoolPage(vm: SessionPoolVM = koinViewModel()) {
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Scaffold(
+        topBar = {
+            LargeFlexibleTopAppBar(
+                title = { Text(stringResource(R.string.session_pool_page_title)) },
+                navigationIcon = { BackButton() },
+                scrollBehavior = scrollBehavior,
+                colors = CustomColors.topBarColors,
+            )
+        },
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = CustomColors.topBarColors.containerColor,
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(innerPadding)
+                .padding(16.dp),
+        ) {
+            SessionPoolManagerSection(vm = vm)
+        }
+    }
+}
+
+/** 会话池管理区块：Material You 卡片列表 + 新建 + 编辑。 */
+@Composable
+fun SessionPoolManagerSection(vm: SessionPoolVM = koinViewModel()) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    var editingPool by remember { mutableStateOf<SessionPoolConfig?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.session_pool_page_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(R.string.session_pool_page_tagline),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.session_pool_page_pool_count,
+                        settings.sessionPools.size,
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        CardGroup {
+            item(
+                onClick = { editingPool = SessionPoolConfig(name = "") },
+                leadingContent = { CardGroupIcon(HugeIcons.Add01) },
+                headlineContent = { Text(stringResource(R.string.session_pool_page_new)) },
+            )
+        }
+
+        if (settings.sessionPools.isEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceBright,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.MessageMultiple01,
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = stringResource(R.string.session_pool_page_empty),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.session_pool_page_empty_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        } else {
+            settings.sessionPools.forEachIndexed { index, pool ->
+                val memberCountText = stringResource(
+                    R.string.session_pool_page_member_count,
+                    pool.members.count { it.active },
+                )
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn(tween(180 + index * 40)) +
+                        slideInVertically(
+                            animationSpec = tween(200 + index * 40),
+                            initialOffsetY = { it / 8 },
+                        ),
+                ) {
+                    CardGroup {
+                        item(
+                            onClick = { editingPool = pool },
+                            leadingContent = { CardGroupIcon(HugeIcons.MessageMultiple01) },
+                            supportingContent = {
+                                Text(
+                                    buildString {
+                                        if (pool.description.isNotBlank()) {
+                                            append(pool.description)
+                                            append(" · ")
+                                        }
+                                        append(memberCountText)
+                                        append(" · ")
+                                        append(
+                                            stringResource(
+                                                if (pool.autoReturnEnabled) {
+                                                    R.string.session_pool_page_auto_return_on
+                                                } else {
+                                                    R.string.session_pool_page_auto_return_off
+                                                }
+                                            )
+                                        )
+                                    }
+                                )
+                            },
+                            headlineContent = { Text(pool.name) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    editingPool?.let { pool ->
+        SessionPoolEditSheet(
+            pool = pool,
+            settings = settings,
+            onDismiss = { editingPool = null },
+            onSave = { updated ->
+                vm.save(updated)
+                editingPool = null
+            },
+            onDelete = {
+                vm.delete(pool.id)
+                editingPool = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun SessionPoolSection(
+    title: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceBright,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            content()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SessionPoolEditSheet(
+    pool: SessionPoolConfig,
+    settings: Settings,
+    onDismiss: () -> Unit,
+    onSave: (SessionPoolConfig) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isNew = remember(pool.id) { pool.name.isBlank() }
+    var name by remember(pool.id) { mutableStateOf(pool.name) }
+    var description by remember(pool.id) { mutableStateOf(pool.description) }
+    val members = remember(pool.id) {
+        mutableStateListOf<SessionPoolMember>().apply { addAll(pool.members) }
+    }
+    var showAddMember by remember { mutableStateOf(false) }
+    var showDelete by remember { mutableStateOf(false) }
+    var autoReturnEnabled by remember(pool.id) { mutableStateOf(pool.autoReturnEnabled) }
+    var autoReturnMode by remember(pool.id) { mutableStateOf(pool.autoReturnMode) }
+    var showAutoReturnConfirm by remember { mutableStateOf(false) }
+    var errorRes by remember { mutableStateOf<Int?>(null) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // 标题区：M3 圆形图标 + 标题 + 说明
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.MessageMultiple01,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(12.dp)
+                            .size(24.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isNew) R.string.session_pool_page_new else R.string.session_pool_page_edit
+                        ),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.session_pool_page_sheet_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            SessionPoolSection(title = stringResource(R.string.session_pool_page_basic_info)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.session_pool_page_name)) },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.session_pool_page_description)) },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = MaterialTheme.shapes.medium,
+                )
+            }
+
+            SessionPoolSection(title = stringResource(R.string.session_pool_page_auto_return)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.session_pool_page_auto_return_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = autoReturnEnabled,
+                        onCheckedChange = { checked ->
+                            if (checked) {
+                                showAutoReturnConfirm = true
+                            } else {
+                                autoReturnEnabled = false
+                            }
+                        },
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.session_pool_page_auto_return_mode),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(R.string.session_pool_page_auto_return_mode_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = autoReturnMode == AutoReturnMode.INHERIT,
+                            onClick = { autoReturnMode = AutoReturnMode.INHERIT },
+                            label = { Text(stringResource(R.string.session_pool_page_auto_return_mode_inherit)) },
+                        )
+                        FilterChip(
+                            selected = autoReturnMode == AutoReturnMode.ACTIVE,
+                            onClick = { autoReturnMode = AutoReturnMode.ACTIVE },
+                            label = { Text(stringResource(R.string.session_pool_page_auto_return_mode_active)) },
+                        )
+                        FilterChip(
+                            selected = autoReturnMode == AutoReturnMode.PASSIVE,
+                            onClick = { autoReturnMode = AutoReturnMode.PASSIVE },
+                            label = { Text(stringResource(R.string.session_pool_page_auto_return_mode_passive)) },
+                        )
+                    }
+                }
+            }
+
+            // 成员区标题
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.session_pool_page_members),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.session_pool_page_member_count, members.count { it.active }),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                FilledTonalButton(onClick = { showAddMember = true }) {
+                    Icon(HugeIcons.Add01, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.session_pool_page_add_member))
+                }
+            }
+
+            // 成员卡片：Material You surfaceBright 卡片
+            Column(
+                modifier = Modifier.animateContentSize(
+                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                members.forEachIndexed { index, member ->
+                    AnimatedVisibility(
+                        visible = true,
+                        enter = fadeIn(tween(220, delayMillis = index * 50)) +
+                            slideInVertically(
+                                animationSpec = tween(220, delayMillis = index * 50),
+                                initialOffsetY = { it / 4 },
+                            ),
+                    ) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceBright,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    ) {
+                                        Icon(
+                                            imageVector = HugeIcons.Chat01,
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .padding(8.dp)
+                                                .size(16.dp),
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = member.memberNameOrId(),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.session_pool_page_member_number, index + 1),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        if (!member.active) {
+                                            Text(
+                                                text = stringResource(R.string.session_pool_page_member_left),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            members[index] = member.copy(active = !member.active)
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = if (member.active) HugeIcons.Delete02 else HugeIcons.Add01,
+                                            contentDescription = stringResource(
+                                                if (member.active) R.string.session_pool_page_delete
+                                                else R.string.session_pool_page_restore_member
+                                            ),
+                                            tint = if (member.active) MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = member.tag,
+                                    onValueChange = { value -> members[index] = member.copy(tag = value.trim()) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text(stringResource(R.string.session_pool_page_member_tag)) },
+                                    singleLine = true,
+                                    enabled = member.active,
+                                    shape = MaterialTheme.shapes.medium,
+                                )
+                                OutlinedTextField(
+                                    value = member.description,
+                                    onValueChange = { value -> members[index] = member.copy(description = value) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text(stringResource(R.string.session_pool_page_member_desc)) },
+                                    minLines = 1,
+                                    maxLines = 3,
+                                    enabled = member.active,
+                                    shape = MaterialTheme.shapes.medium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = errorRes != null,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                    fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
+                errorRes?.let { res ->
+                    Text(
+                        text = stringResource(res),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!isNew) {
+                    TextButton(
+                        onClick = { showDelete = true },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Icon(HugeIcons.Delete02, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.session_pool_page_delete))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.session_pool_page_cancel))
+                }
+                Button(
+                    onClick = {
+                        val tags = members.filter { it.active }.map { it.tag }
+                        errorRes = when {
+                            name.isBlank() -> R.string.session_pool_page_name_required
+                            members.none { it.active } -> R.string.session_pool_page_members_required
+                            tags.any { it.isBlank() } -> R.string.session_pool_page_tag_blank
+                            tags.distinct().size != tags.size -> R.string.session_pool_page_tag_duplicate
+                            else -> null
+                        }
+                        if (errorRes == null) {
+                            onSave(
+                                pool.copy(
+                                    name = name.trim(),
+                                    description = description.trim(),
+                                    members = members.toList(),
+                                    autoReturnEnabled = autoReturnEnabled,
+                                    autoReturnMode = autoReturnMode,
+                                )
+                            )
+                        }
+                    },
+                    enabled = name.isNotBlank() && members.any { it.active },
+                ) {
+                    Text(stringResource(R.string.session_pool_page_save))
+                }
+            }
+        }
+    }
+
+    if (showAddMember) {
+        SessionPoolMemberPickerDrawer(
+            initialAssistantId = settings.assistantId,
+            settings = settings,
+            excludedConversationIds = members.filter { it.active }.map { it.conversationId }.toSet(),
+            currentPoolId = pool.id,
+            existingPools = settings.sessionPools,
+            onDismiss = { showAddMember = false },
+            onPick = { conversation ->
+                val existingIndex = members.indexOfFirst { it.conversationId == conversation.id }
+                if (existingIndex >= 0) {
+                    val existing = members[existingIndex]
+                    members[existingIndex] = existing.copy(
+                        active = true,
+                        tag = existing.tag.takeIf { it.isNotBlank() }
+                            ?: conversation.title.takeIf { it.isNotBlank() }
+                            ?: "session-${members.count { it.active } + 1}",
+                    )
+                } else {
+                    members.add(
+                        SessionPoolMember(
+                            conversationId = conversation.id,
+                            tag = conversation.title.takeIf { it.isNotBlank() }
+                                ?: "session-${members.count { it.active } + 1}",
+                        )
+                    )
+                }
+                showAddMember = false
+            },
+        )
+    }
+
+    if (showAutoReturnConfirm) {
+        AlertDialog(
+            onDismissRequest = { showAutoReturnConfirm = false },
+            title = { Text(stringResource(R.string.session_pool_page_auto_return_confirm_title)) },
+            text = { Text(stringResource(R.string.session_pool_page_auto_return_confirm_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    autoReturnEnabled = true
+                    showAutoReturnConfirm = false
+                }) {
+                    Text(stringResource(R.string.session_pool_page_auto_return_enable))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAutoReturnConfirm = false }) {
+                    Text(stringResource(R.string.session_pool_page_cancel))
+                }
+            },
+        )
+    }
+
+    if (showDelete) {
+        AlertDialog(
+            onDismissRequest = { showDelete = false },
+            title = { Text(stringResource(R.string.session_pool_page_delete_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDelete = false
+                    onDelete()
+                }) {
+                    Text(stringResource(R.string.session_pool_page_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDelete = false }) {
+                    Text(stringResource(R.string.session_pool_page_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SessionPoolMember.memberNameOrId(): String =
+    tag.takeIf { it.isNotBlank() } ?: conversationId.toString().take(8)
+
+/**
+ * Material3 模态抽屉：用户信息 + 助手选择器 + 可加入的会话列表。
+ * 使用 ModalNavigationDrawer 自带的标准遮罩、手势与开关动画。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SessionPoolMemberPickerDrawer(
+    initialAssistantId: Uuid,
+    settings: Settings,
+    excludedConversationIds: Set<Uuid>,
+    currentPoolId: Uuid,
+    existingPools: List<SessionPoolConfig>,
+    onDismiss: () -> Unit,
+    onPick: (Conversation) -> Unit,
+) {
+    val repo: ConversationRepository = koinInject()
+    var assistantId by remember { mutableStateOf(initialAssistantId) }
+    val conversations by produceState<List<Conversation>>(initialValue = emptyList(), assistantId) {
+        value = repo.getConversationsOfAssistant(assistantId).first()
+    }
+    var visible by remember { mutableStateOf(false) }
+    var started by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        started = true
+        visible = true
+    }
+    // 退出动画播完再真正移除
+    LaunchedEffect(visible, started) {
+        if (started && !visible) {
+            delay(220)
+            onDismiss()
+        }
+    }
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (visible) 0.32f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "memberPickerScrim",
+    )
+
+    val availableConversations = conversations.filter { conversation ->
+        conversation.id !in excludedConversationIds &&
+            existingPools.none { pool ->
+                pool.id != currentPoolId &&
+                    pool.members.any { it.conversationId == conversation.id && it.active }
+            }
+    }
+
+    Dialog(
+        onDismissRequest = { visible = false },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // 可点击遮罩：点击收起
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = scrimAlpha))
+                    .clickable(onClick = { visible = false }),
+            )
+            // Material3 抽屉：滑入/滑出 + 淡入淡出
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                AnimatedVisibility(
+                    visible = visible,
+                    enter = slideInHorizontally(
+                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                        initialOffsetX = { -it },
+                    ) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                    exit = slideOutHorizontally(
+                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                        targetOffsetX = { -it },
+                    ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                ) {
+                    ModalDrawerSheet(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(320.dp),
+                        drawerContainerColor = MaterialTheme.colorScheme.surfaceBright,
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // 用户信息区
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                val nickname = settings.displaySetting.userNickname
+                                    .ifBlank { stringResource(R.string.user_default_name) }
+                                UIAvatar(
+                                    name = nickname,
+                                    value = settings.displaySetting.userAvatar,
+                                    modifier = Modifier.size(56.dp),
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = nickname,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Greeting(style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            AssistantPicker(
+                                settings = settings.copy(assistantId = assistantId),
+                                onSelectAssistant = { assistantId = it.id },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                onClickSetting = {},
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            // 列表标题
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.session_pool_page_add_member),
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.session_pool_page_member_count,
+                                            availableConversations.size,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (availableConversations.isEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(32.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = HugeIcons.Chat01,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(40.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    Text(
+                                        text = stringResource(R.string.session_pool_page_no_conversations),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    items(
+                                        items = availableConversations,
+                                        key = { it.id.toString() },
+                                    ) { conversation ->
+                                        NavigationDrawerItem(
+                                            label = {
+                                                Text(
+                                                    text = conversation.title.ifBlank {
+                                                        conversation.id.toString().take(8)
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                            selected = false,
+                                            onClick = { onPick(conversation) },
+                                            icon = { Icon(HugeIcons.Chat01, contentDescription = null) },
+                                            modifier = Modifier
+                                                .padding(horizontal = 8.dp)
+                                                .animateItem(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

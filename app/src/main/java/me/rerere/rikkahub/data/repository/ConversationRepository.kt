@@ -54,6 +54,13 @@ class ConversationRepository(
         }
     }
 
+    /** 全部会话（不含消息节点），用于会话池等只需要标题/ID 的场景 */
+    fun getAllConversations(): Flow<List<Conversation>> {
+        return conversationDAO.getAll().map { entities ->
+            entities.map { entity -> conversationEntityToConversation(entity, emptyList()) }
+        }
+    }
+
     fun getConversationsOfAssistant(assistantId: Uuid): Flow<List<Conversation>> {
         return conversationDAO
             .getConversationsOfAssistant(assistantId.toString())

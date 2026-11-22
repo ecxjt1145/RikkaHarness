@@ -95,7 +95,13 @@ class ChatToolFactory(
         private val hiddenMcpTools: List<McpBoundTool> = mcpManager.getHiddenTools(assistant)
         private val hiddenLocalTools: Map<String, Tool> = assistant.hiddenLocalTools
             .filter { it != LocalToolOption.DiffusionMode }
-            .flatMap { option -> localTools.getTools(listOf(option), includeDiffusion = false) }
+            .flatMap { option ->
+                localTools.getTools(
+                    listOf(option),
+                    includeDiffusion = false,
+                    conversationId = conversationId,
+                )
+            }
             .associateBy { it.name }
         private val hiddenSkills = skillManager.listSkills()
             .filter { it.name in assistant.hiddenSkills - assistant.enabledSkills }
@@ -210,6 +216,7 @@ class ChatToolFactory(
                 localTools.getTools(
                     options = assistant.localTools,
                     diffusionController = session,
+                    conversationId = session.conversationId(),
                 )
             )
             addAll(session.mountedHiddenLocalTools())

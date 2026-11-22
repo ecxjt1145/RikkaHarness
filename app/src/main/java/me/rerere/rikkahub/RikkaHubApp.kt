@@ -32,6 +32,7 @@ import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.model.repairUploadFileUris
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
@@ -51,6 +52,7 @@ import org.koin.android.ext.android.get
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
 import org.koin.androidx.workmanager.koin.workManagerFactory
+import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import java.io.File
 
@@ -100,6 +102,14 @@ class RikkaHubApp : Application() {
             workManagerFactory()
             modules(appModule, viewModelModule, dataSourceModule, repositoryModule)
         }
+        // 修复旧包名/旧设备备份留下的 Avatar/背景 file URI。
+        runCatching {
+            val settingsStore = GlobalContext.get().get<SettingsStore>()
+            val appScope = GlobalContext.get().get<AppScope>()
+            appScope.launch {
+                settingsStore.update { it.repairUploadFileUris(filesDir) }
+            }
+        }.onFailure { Log.e(TAG, "Failed to repair settings file URIs", it) }
         this.createNotificationChannel()
 
         // set cursor window size to 32MB

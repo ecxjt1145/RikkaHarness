@@ -20,6 +20,7 @@ import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Tag
+import me.rerere.rikkahub.data.sessionpool.AutoReturnMode
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.PresetThemes
@@ -27,6 +28,43 @@ import me.rerere.search.SearchCommonOptions
 import me.rerere.search.SearchServiceOptions
 import me.rerere.tts.provider.TTSProviderSetting
 import kotlin.uuid.Uuid
+
+/**
+ * 备份时即使不选择普通文件，也要额外保留的文件预设。
+ *
+ * 新增预设时保持 [Set] 的默认值兼容：旧设置反序列化后会得到默认的“美化文件 + 会话池”。
+ */
+@Serializable
+enum class FileWhitelistPreset {
+    @SerialName("beautification")
+    BEAUTIFICATION,
+    @SerialName("session_pool")
+    SESSION_POOL,
+}
+
+/** 会话池成员：一条会话在池中的别名（tag）与简介 */
+@Serializable
+data class SessionPoolMember(
+    val conversationId: Uuid,
+    val tag: String,
+    val description: String = "",
+    /** 成员离开池后置 false：保留历史消息可追溯，不再参与投递 */
+    val active: Boolean = true,
+)
+
+/** 会话池：多个会话之间互相发送消息的受控通道 */
+@Serializable
+data class SessionPoolConfig(
+    val id: Uuid = Uuid.random(),
+    val name: String,
+    val description: String = "",
+    val members: List<SessionPoolMember> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis(),
+    /** 池级「自动回传（默认）」开关；默认关闭 */
+    val autoReturnEnabled: Boolean = false,
+    /** 池级默认回传投递方式；inherit 表示跟随原消息 mode */
+    val autoReturnMode: AutoReturnMode = AutoReturnMode.INHERIT,
+)
 
 @Serializable
 data class Settings(
@@ -91,6 +129,11 @@ data class Settings(
     val webServerAccessPassword: String = "",
     val webServerLocalhostOnly: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
+    /** 备份文件白名单预设；默认保留头像、助手背景图和会话池消息。 */
+    val enabledFileWhitelistPresets: Set<FileWhitelistPreset> =
+        setOf(FileWhitelistPreset.BEAUTIFICATION, FileWhitelistPreset.SESSION_POOL),
+    /** 会话池配置；每个会话最多加入一个池 */
+    val sessionPools: List<SessionPoolConfig> = emptyList(),
     val sponsorAlertDismissedAt: Int = 0,
 ) {
     companion object {

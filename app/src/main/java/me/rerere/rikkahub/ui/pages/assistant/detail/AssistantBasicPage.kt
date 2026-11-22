@@ -237,18 +237,6 @@ internal fun AssistantBasicContent(
                     )
                 },
             )
-            switchItem(
-                checked = assistant.streamOutput,
-                onCheckedChange = {
-                    onUpdate(
-                        assistant.copy(
-                            streamOutput = it
-                        )
-                    )
-                },
-                supportingContent = { Text(stringResource(R.string.assistant_page_stream_output_desc)) },
-                headlineContent = { Text(stringResource(R.string.assistant_page_stream_output)) },
-            )
         }
 
         CardGroup {

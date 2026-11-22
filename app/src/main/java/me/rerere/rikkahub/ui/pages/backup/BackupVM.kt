@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.FileWhitelistPreset
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.WebDavConfig
@@ -63,6 +64,20 @@ class BackupVM(
 
     fun updateLocalBackupItems(items: List<WebDavConfig.BackupItem>) {
         localBackupItems.value = items
+    }
+
+    fun updateFileWhitelistPreset(preset: FileWhitelistPreset, enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.update { settings ->
+                settings.copy(
+                    enabledFileWhitelistPresets = if (enabled) {
+                        settings.enabledFileWhitelistPresets + preset
+                    } else {
+                        settings.enabledFileWhitelistPresets - preset
+                    }
+                )
+            }
+        }
     }
 
     fun loadBackupFileItems() {

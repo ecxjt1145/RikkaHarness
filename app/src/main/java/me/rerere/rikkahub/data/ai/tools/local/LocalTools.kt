@@ -9,11 +9,13 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.sessionpool.sessionPoolOf
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.privilege.PrivilegeChannelManager
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.tts.provider.TTSManager
+import kotlin.uuid.Uuid
 
 class LocalTools(
     private val context: Context,
@@ -25,6 +27,7 @@ class LocalTools(
     private val phoneUseManager: PhoneUseManager,
     private val filesManager: FilesManager,
     private val privilegeChannelManager: PrivilegeChannelManager,
+    private val sessionPoolStore: me.rerere.rikkahub.data.sessionpool.SessionPoolStore,
 ) {
     val javascriptTool by lazy { buildJavascriptTool() }
 
@@ -66,6 +69,7 @@ class LocalTools(
         options: List<LocalToolOption>,
         includeDiffusion: Boolean = true,
         diffusionController: DiffusionToolController? = null,
+        conversationId: Uuid? = null,
     ): List<Tool> {
         val tools = mutableListOf<Tool>()
         if (options.contains(LocalToolOption.JavascriptEngine)) {
@@ -95,6 +99,13 @@ class LocalTools(
         }
         if (options.contains(LocalToolOption.PhoneUse) && PhoneUseManager.isSupported) {
             tools.add(phoneUseTool)
+        }
+        // 只有已经加入某个会话池的会话才暴露会话池工具；
+        // 工具内部还会再按 poolId / 成员标签做一次强制校验。
+        if (options.contains(LocalToolOption.SessionPool) && conversationId != null &&
+            settingsStore.settingsFlow.value.sessionPoolOf(conversationId) != null
+        ) {
+            tools.addAll(buildSessionPoolTools(settingsStore, sessionPoolStore, conversationId))
         }
         if (includeDiffusion && options.contains(LocalToolOption.DiffusionMode) && diffusionController != null) {
             tools.add(createDiffusionModeTool(diffusionController))

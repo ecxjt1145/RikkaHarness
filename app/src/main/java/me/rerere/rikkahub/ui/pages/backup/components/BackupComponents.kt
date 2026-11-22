@@ -58,16 +58,20 @@ import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.CloudDownload
 import me.rerere.hugeicons.stroke.CloudUpload
+import me.rerere.hugeicons.stroke.Message02
 import me.rerere.hugeicons.stroke.Connect
 import me.rerere.hugeicons.stroke.FileZip
+import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.FileWhitelistPreset
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.ConnectedMultiChoiceButtons
+import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.UiState
@@ -115,6 +119,44 @@ internal fun <T> CardGroupScope.backupContentItem(
             icon = HugeIcons.Tick01,
         )
     }
+}
+
+/**
+ * 文件白名单预设开关。
+ *
+ * 当前有“美化文件”（用户头像、助手头像、助手背景图）和“会话池”（跨会话消息）。
+ * 它们独立于普通“文件”备份开关，即使取消普通文件也会随备份包保留。
+ */
+internal fun CardGroupScope.fileWhitelistItem(
+    selected: Set<FileWhitelistPreset>,
+    onPresetChange: (FileWhitelistPreset, Boolean) -> Unit,
+) {
+    switchItem(
+        checked = FileWhitelistPreset.BEAUTIFICATION in selected,
+        onCheckedChange = { onPresetChange(FileWhitelistPreset.BEAUTIFICATION, it) },
+        supportingContent = {
+            Text(stringResource(R.string.backup_page_file_whitelist_beautification_desc))
+        },
+        leadingContent = {
+            CardGroupIcon(HugeIcons.Image02)
+        },
+        headlineContent = {
+            Text(stringResource(R.string.backup_page_file_whitelist_beautification))
+        },
+    )
+    switchItem(
+        checked = FileWhitelistPreset.SESSION_POOL in selected,
+        onCheckedChange = { onPresetChange(FileWhitelistPreset.SESSION_POOL, it) },
+        supportingContent = {
+            Text(stringResource(R.string.backup_page_file_whitelist_session_pool_desc))
+        },
+        leadingContent = {
+            CardGroupIcon(HugeIcons.Message02)
+        },
+        headlineContent = {
+            Text(stringResource(R.string.backup_page_file_whitelist_session_pool))
+        },
+    )
 }
 
 // WebDAV / S3 页顶部的状态分组：上次备份时间，以及进入备份文件列表的入口

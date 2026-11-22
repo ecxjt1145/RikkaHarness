@@ -17,6 +17,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -336,24 +337,38 @@ fun McpPicker(
                 val status by mcpManager.getStatus(server).collectAsStateWithLifecycle(McpStatus.Idle)
                 val serverExposure = assistant.mcpServerExposure(server.id)
                 val expanded = server.id in expandedServers
-
+                val interactionSource = remember { MutableInteractionSource() }
+                val pressed by interactionSource.collectIsPressedAsState()
+                val pressScale by animateFloatAsState(
+                    targetValue = if (pressed) 0.985f else 1f,
+                    animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                    label = "mcpCardPressScale",
+                )
                 Surface(
                     // animateItem 让某个服务器展开/收起时, 下方条目用弹簧动画让位而不是跳变
                     modifier = Modifier
                         .fillMaxWidth()
                         .animateItem(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceBright,
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .graphicsLayer {
+                                scaleX = pressScale
+                                scaleY = pressScale
+                            },
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         // 整个服务器头部区域都可点击展开，按钮自己会消费点击
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = LocalIndication.current,
+                                ) {
                                     expandedServers = if (expanded) {
                                         expandedServers - server.id
                                     } else {
@@ -429,29 +444,36 @@ fun McpPicker(
                                     .padding(top = 2.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                server.commonOptions.tools.forEach { tool ->
+                                server.commonOptions.tools.forEachIndexed { index, tool ->
                                     val exposedName = "mcp__${server.commonOptions.name}__${tool.name}"
                                     val mounted = exposedName in mountedDiffusionTools
-                                    ToolExposureRow(
-                                        tool = tool,
-                                        mounted = mounted,
-                                        exposure = assistant.mcpToolExposureOf(
-                                            serverId = server.id,
-                                            toolName = tool.name,
-                                            default = tool.exposure,
-                                        ),
-                                        onToggleMounted = { next ->
-                                            onSetDiffusionToolMounted(exposedName, next)
-                                        },
-                                        onSelect = { value ->
-                                            onUpdateAssistant(
-                                                assistant.withMcpToolExposure(server.id, tool.name, value)
+                                    AnimatedVisibility(
+                                        visible = expanded,
+                                        enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                                    ) {
+                                        Column {
+                                            ToolExposureRow(
+                                                tool = tool,
+                                                mounted = mounted,
+                                                exposure = assistant.mcpToolExposureOf(
+                                                    serverId = server.id,
+                                                    toolName = tool.name,
+                                                    default = tool.exposure,
+                                                ),
+                                                onToggleMounted = { next ->
+                                                    onSetDiffusionToolMounted(exposedName, next)
+                                                },
+                                                onSelect = { value ->
+                                                    onUpdateAssistant(
+                                                        assistant.withMcpToolExposure(server.id, tool.name, value)
+                                                    )
+                                                    if (value != McpExposure.HIDDEN && mounted) {
+                                                        onSetDiffusionToolMounted(exposedName, false)
+                                                    }
+                                                },
                                             )
-                                            if (value != McpExposure.HIDDEN && mounted) {
-                                                onSetDiffusionToolMounted(exposedName, false)
-                                            }
-                                        },
-                                    )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -498,55 +520,50 @@ private fun ToolExposureRow(
     onToggleMounted: (Boolean) -> Unit,
     onSelect: (McpExposure) -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    // 工具行不再单独成卡片：直接作为父卡片内的平铺行，父卡片向下延长
+    Column(
+        modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            Text(
+                text = tool.name,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (mounted) {
                 Text(
-                    text = tool.name,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (mounted) {
-                    Text(
-                        text = stringResource(R.string.mcp_diffusion_mounted),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = tool.description.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                ToolExposurePill(
-                    exposure = exposure,
-                    mounted = mounted,
-                    onToggleMounted = onToggleMounted,
-                    onSelect = onSelect,
+                    text = stringResource(R.string.mcp_diffusion_mounted),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium,
                 )
             }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = tool.description.orEmpty(),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            ToolExposurePill(
+                exposure = exposure,
+                mounted = mounted,
+                onToggleMounted = onToggleMounted,
+                onSelect = onSelect,
+            )
         }
     }
 }
