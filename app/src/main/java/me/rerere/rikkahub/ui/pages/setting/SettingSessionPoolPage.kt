@@ -44,6 +44,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalBottomSheet
@@ -68,12 +73,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModel
@@ -86,11 +93,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.HelpCircle
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Chat01
 import me.rerere.hugeicons.stroke.Delete02
 import me.rerere.hugeicons.stroke.MessageMultiple01
+import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.data.datastore.SilentNotifyBehavior
+import me.rerere.rikkahub.data.datastore.effectiveAutoReturnPolicy
+import me.rerere.rikkahub.data.datastore.effectiveSilentNotifyBehavior
 import me.rerere.rikkahub.data.datastore.SessionPoolConfig
 import me.rerere.rikkahub.data.datastore.SessionPoolMember
 import me.rerere.rikkahub.data.datastore.Settings
@@ -98,6 +112,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.sessionpool.AutoReturnMode
+import me.rerere.rikkahub.data.sessionpool.AutoReturnPolicy
 import me.rerere.rikkahub.data.sessionpool.SessionPoolStore
 import me.rerere.rikkahub.ui.components.ai.AssistantPicker
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -105,6 +120,7 @@ import me.rerere.rikkahub.ui.components.ui.Greeting
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
+import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -144,6 +160,12 @@ class SessionPoolVM(
             }
         }
     }
+
+    fun setAnonymousSubagentEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.update { it.copy(anonymousSubagentEnabled = enabled) }
+        }
+    }
 }
 
 /** 设置 → 会话池页面（配置入口；工具开关在扩展管理 → 工具管理） */
@@ -151,11 +173,18 @@ class SessionPoolVM(
 @Composable
 fun SettingSessionPoolPage(vm: SessionPoolVM = koinViewModel()) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var showHelp by remember { mutableStateOf(false) }
+    val navController = LocalNavController.current
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.session_pool_page_title)) },
                 navigationIcon = { BackButton() },
+                actions = {
+                    IconButton(onClick = { showHelp = true }) {
+                        Icon(HugeIcons.HelpCircle, contentDescription = "会话池帮助")
+                    }
+                },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
             )
@@ -170,14 +199,43 @@ fun SettingSessionPoolPage(vm: SessionPoolVM = koinViewModel()) {
                 .padding(innerPadding)
                 .padding(16.dp),
         ) {
-            SessionPoolManagerSection(vm = vm)
+            AnonymousSubagentSection(vm = vm)
+            Spacer(modifier = Modifier.height(12.dp))
+            SessionPoolManagerSection(
+                vm = vm,
+                onOpenAnonymous = { hostId ->
+                    navController.navigate(Screen.AnonymousSessions(hostId.toString()))
+                },
+            )
         }
+    }
+
+    if (showHelp) {
+        SessionPoolHelpSheet(onDismiss = { showHelp = false })
+    }
+}
+
+@Composable
+private fun AnonymousSubagentSection(vm: SessionPoolVM) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    CardGroup {
+        switchItem(
+            checked = settings.anonymousSubagentEnabled,
+            onCheckedChange = vm::setAnonymousSubagentEnabled,
+            headlineContent = { Text("匿名子代理") },
+            supportingContent = {
+                Text("允许宿主对话通过 anonymous_start 创建异步子任务；关闭后新的调用会被拒绝。")
+            },
+        )
     }
 }
 
 /** 会话池管理区块：Material You 卡片列表 + 新建 + 编辑。 */
 @Composable
-fun SessionPoolManagerSection(vm: SessionPoolVM = koinViewModel()) {
+fun SessionPoolManagerSection(
+    vm: SessionPoolVM = koinViewModel(),
+    onOpenAnonymous: (Uuid) -> Unit = {},
+) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     var editingPool by remember { mutableStateOf<SessionPoolConfig?>(null) }
 
@@ -320,7 +378,110 @@ fun SessionPoolManagerSection(vm: SessionPoolVM = koinViewModel()) {
                 vm.delete(pool.id)
                 editingPool = null
             },
+            onOpenAnonymous = onOpenAnonymous,
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SessionPoolHelpSheet(onDismiss: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "会话池帮助",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            HelpSection(
+                title = "会话池是什么",
+                lines = listOf(
+                    "让多个会话共享一条消息通道。每个成员有一个「tag」（短名），发送时用它指定目标。",
+                    "一个会话目前只能加入一个池。",
+                ),
+            )
+            HelpSection(
+                title = "三种动作",
+                lines = listOf(
+                    "看（session_pool_query）：查看池内成员、未读数、最近消息",
+                    "发（session_pool_send）：向指定 tag 投递一条消息",
+                    "读（session_pool_receive）：展开发给自己的未读消息，并标记已读",
+                ),
+            )
+            HelpSection(
+                title = "两种投递方式（发送时选）",
+                lines = listOf(
+                    "静默：消息只放进对方的池子里，不叫醒对方。对方下次主动查时才会看到。",
+                    "活跃：消息放进池子，同时叫醒对方处理一轮。会产生一次模型调用。",
+                ),
+            )
+            HelpSection(
+                title = "自动回传（池级）",
+                lines = listOf(
+                    "对方处理完成后，要不要把结果自动送回发起方。",
+                    "关闭：不回传，发起方需自己来读",
+                    "强制静默回传：结果落库，不叫醒发起方",
+                    "强制活跃回传：结果送达并叫醒发起方",
+                    "注意：这里的选择会覆盖单条消息里的参数，是池级的强制策略。",
+                ),
+            )
+            HelpSection(
+                title = "静默回传提醒（池级）",
+                lines = listOf(
+                    "当自动回传是「强制静默」时，结果可能一直没人注意。这一项决定要不要提醒发起方。",
+                    "不提醒：结果只在池里躺着，发起方需自己查",
+                    "消息通知：在发起方对话里放一张卡片，下次对话时自动带进上下文，不额外消耗额度",
+                    "活跃：放卡片并立刻叫醒发起方，会产生一次模型调用",
+                ),
+            )
+            HelpSection(
+                title = "小提示",
+                lines = listOf(
+                    "自动回传有每小时次数上限，超过会自动关闭该池的自动回传",
+                    "发起方会话离开池后，等待中的回传会被标记失败",
+                    "错误回传独立于自动回传：即使回传关闭，处理失败仍会以静默方式告知",
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HelpSection(title: String, lines: List<String>) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            lines.forEach { line ->
+                Text(
+                    text = "• $line",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 20.sp,
+                )
+            }
+        }
     }
 }
 
@@ -359,6 +520,7 @@ private fun SessionPoolEditSheet(
     onDismiss: () -> Unit,
     onSave: (SessionPoolConfig) -> Unit,
     onDelete: () -> Unit,
+    onOpenAnonymous: (Uuid) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isNew = remember(pool.id) { pool.name.isBlank() }
@@ -369,9 +531,10 @@ private fun SessionPoolEditSheet(
     }
     var showAddMember by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
-    var autoReturnEnabled by remember(pool.id) { mutableStateOf(pool.autoReturnEnabled) }
-    var autoReturnMode by remember(pool.id) { mutableStateOf(pool.autoReturnMode) }
-    var showAutoReturnConfirm by remember { mutableStateOf(false) }
+    var autoReturnPolicy by remember(pool.id) { mutableStateOf(pool.effectiveAutoReturnPolicy()) }
+    var silentNotifyBehavior by remember(pool.id) {
+        mutableStateOf(pool.effectiveSilentNotifyBehavior())
+    }
     var errorRes by remember { mutableStateOf<Int?>(null) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -442,55 +605,118 @@ private fun SessionPoolEditSheet(
                 )
             }
 
-            SessionPoolSection(title = stringResource(R.string.session_pool_page_auto_return)) {
+            SessionPoolSection(title = stringResource(R.string.session_pool_page_auto_return_policy)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.session_pool_page_auto_return_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Column(
                         modifier = Modifier.weight(1f),
-                    )
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.session_pool_page_auto_return_force),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = stringResource(R.string.session_pool_page_auto_return_force_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Switch(
-                        checked = autoReturnEnabled,
+                        checked = autoReturnPolicy != AutoReturnPolicy.OFF,
                         onCheckedChange = { checked ->
-                            if (checked) {
-                                showAutoReturnConfirm = true
+                            autoReturnPolicy = if (checked) {
+                                AutoReturnPolicy.FORCED_PASSIVE
                             } else {
-                                autoReturnEnabled = false
+                                AutoReturnPolicy.OFF
                             }
                         },
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                AnimatedVisibility(
+                    visible = autoReturnPolicy != AutoReturnPolicy.OFF,
+                    enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
+                    exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Miuix 风格胶囊分段：灰色槽底 + 白色选中块
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            listOf(
+                                AutoReturnPolicy.FORCED_PASSIVE to R.string.session_pool_page_auto_return_forced_passive,
+                                AutoReturnPolicy.FORCED_ACTIVE to R.string.session_pool_page_auto_return_forced_active,
+                            ).forEach { (policy, label) ->
+                                val selected = autoReturnPolicy == policy
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(
+                                            if (selected) MaterialTheme.colorScheme.surface else Color.Transparent
+                                        )
+                                        .clickable { autoReturnPolicy = policy }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = stringResource(label),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = stringResource(
+                                if (autoReturnPolicy == AutoReturnPolicy.FORCED_ACTIVE) {
+                                    R.string.session_pool_page_auto_return_forced_active_desc
+                                } else {
+                                    R.string.session_pool_page_auto_return_forced_passive_desc
+                                }
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            SessionPoolSection(title = stringResource(R.string.session_pool_page_silent_behavior)) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = stringResource(R.string.session_pool_page_auto_return_mode),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Text(
-                        text = stringResource(R.string.session_pool_page_auto_return_mode_desc),
+                        text = stringResource(R.string.session_pool_page_silent_behavior_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
-                            selected = autoReturnMode == AutoReturnMode.INHERIT,
-                            onClick = { autoReturnMode = AutoReturnMode.INHERIT },
-                            label = { Text(stringResource(R.string.session_pool_page_auto_return_mode_inherit)) },
+                            selected = silentNotifyBehavior == SilentNotifyBehavior.SILENT,
+                            onClick = { silentNotifyBehavior = SilentNotifyBehavior.SILENT },
+                            label = { Text(stringResource(R.string.session_pool_page_silent_silent)) },
                         )
                         FilterChip(
-                            selected = autoReturnMode == AutoReturnMode.ACTIVE,
-                            onClick = { autoReturnMode = AutoReturnMode.ACTIVE },
-                            label = { Text(stringResource(R.string.session_pool_page_auto_return_mode_active)) },
+                            selected = silentNotifyBehavior == SilentNotifyBehavior.NOTICE,
+                            onClick = { silentNotifyBehavior = SilentNotifyBehavior.NOTICE },
+                            label = { Text(stringResource(R.string.session_pool_page_silent_notice)) },
                         )
                         FilterChip(
-                            selected = autoReturnMode == AutoReturnMode.PASSIVE,
-                            onClick = { autoReturnMode = AutoReturnMode.PASSIVE },
-                            label = { Text(stringResource(R.string.session_pool_page_auto_return_mode_passive)) },
+                            selected = silentNotifyBehavior == SilentNotifyBehavior.ACTIVE,
+                            onClick = { silentNotifyBehavior = SilentNotifyBehavior.ACTIVE },
+                            label = { Text(stringResource(R.string.session_pool_page_silent_active)) },
                         )
                     }
                 }
@@ -588,6 +814,24 @@ private fun SessionPoolEditSheet(
                                             )
                                         }
                                     }
+                                    var memberMenuOpen by remember(member.conversationId) { mutableStateOf(false) }
+                                    Box {
+                                        IconButton(onClick = { memberMenuOpen = true }) {
+                                            Icon(HugeIcons.MoreVertical, contentDescription = "更多")
+                                        }
+                                        DropdownMenu(
+                                            expanded = memberMenuOpen,
+                                            onDismissRequest = { memberMenuOpen = false },
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("匿名会话") },
+                                                onClick = {
+                                                    memberMenuOpen = false
+                                                    onOpenAnonymous(member.conversationId)
+                                                },
+                                            )
+                                        }
+                                    }
                                     IconButton(
                                         onClick = {
                                             members[index] = member.copy(active = !member.active)
@@ -682,8 +926,14 @@ private fun SessionPoolEditSheet(
                                     name = name.trim(),
                                     description = description.trim(),
                                     members = members.toList(),
-                                    autoReturnEnabled = autoReturnEnabled,
-                                    autoReturnMode = autoReturnMode,
+                                    autoReturnEnabled = autoReturnPolicy != AutoReturnPolicy.OFF,
+                                    autoReturnMode = when (autoReturnPolicy) {
+                                        AutoReturnPolicy.FORCED_ACTIVE -> AutoReturnMode.ACTIVE
+                                        AutoReturnPolicy.FORCED_PASSIVE -> AutoReturnMode.PASSIVE
+                                        AutoReturnPolicy.OFF -> AutoReturnMode.INHERIT
+                                    },
+                                    autoReturnPolicy = autoReturnPolicy,
+                                    silentNotifyBehavior = silentNotifyBehavior,
                                 )
                             )
                         }
@@ -724,27 +974,6 @@ private fun SessionPoolEditSheet(
                     )
                 }
                 showAddMember = false
-            },
-        )
-    }
-
-    if (showAutoReturnConfirm) {
-        AlertDialog(
-            onDismissRequest = { showAutoReturnConfirm = false },
-            title = { Text(stringResource(R.string.session_pool_page_auto_return_confirm_title)) },
-            text = { Text(stringResource(R.string.session_pool_page_auto_return_confirm_message)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    autoReturnEnabled = true
-                    showAutoReturnConfirm = false
-                }) {
-                    Text(stringResource(R.string.session_pool_page_auto_return_enable))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAutoReturnConfirm = false }) {
-                    Text(stringResource(R.string.session_pool_page_cancel))
-                }
             },
         )
     }

@@ -34,4 +34,10 @@ data class ConversationEntity(
     val folderId: String = "",
     @ColumnInfo("config", defaultValue = "")
     val config: String = "",
+    @ColumnInfo("parent_id", defaultValue = "")
+    val parentId: String = "",
+    @ColumnInfo("is_anonymous", defaultValue = "0")
+    val isAnonymous: Boolean = false,
+    @ColumnInfo("archived", defaultValue = "0")
+    val archived: Boolean = false,
 )

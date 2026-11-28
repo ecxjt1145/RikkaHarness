@@ -12,13 +12,18 @@ import kotlinx.serialization.json.putJsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.sessionpool.AutoReturnPolicy
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.SilentNotifyBehavior
+import me.rerere.rikkahub.data.datastore.effectiveAutoReturnPolicy
+import me.rerere.rikkahub.data.datastore.effectiveSilentNotifyBehavior
 import me.rerere.rikkahub.data.sessionpool.AutoReturnMode
 import me.rerere.rikkahub.data.sessionpool.ReturnToSender
 import me.rerere.rikkahub.data.sessionpool.SessionPoolMessage
+import me.rerere.rikkahub.data.sessionpool.AutoReturnDecision
 import me.rerere.rikkahub.data.sessionpool.SessionPoolStore
+import me.rerere.rikkahub.data.sessionpool.resolveAutoReturn
 import me.rerere.rikkahub.data.sessionpool.memberOf
-import me.rerere.rikkahub.data.sessionpool.shouldReturnToSender
 import me.rerere.rikkahub.data.sessionpool.sessionPoolOf
 import me.rerere.rikkahub.service.ChatService
 import org.koin.core.context.GlobalContext
@@ -75,6 +80,7 @@ private fun buildSessionPoolQueryTool(
                 put("description", pool.description)
                 put("auto_return_enabled", pool.autoReturnEnabled)
                 put("auto_return_mode", pool.autoReturnMode.name.lowercase())
+                put("auto_return_policy", pool.effectiveAutoReturnPolicy().name.lowercase())
             }
             putJsonObject("me") {
                 put("conversation_id", conversationId.toString())
@@ -107,6 +113,7 @@ private fun buildSessionPoolQueryTool(
                         put("awaiting_reply", message.awaitingReply)
                         put("failed", message.failed)
                         put("failed_reason", message.failedReason.orEmpty())
+                        put("is_error_report", message.isErrorReport)
                         put("preview", message.content.take(160))
                     })
                 }
@@ -127,7 +134,7 @@ private fun buildSessionPoolSendTool(
         mode='passive': the message is stored and the receiver must call session_pool_receive to read it.
         mode='active': the message is also injected into the receiver conversation as a session-pool notice
         and starts a new turn there (like a user message, but marked as coming from another session).
-        return_to_sender='default' follows the pool setting (current pool default: ${
+        return_to_sender is kept for compatibility but IGNORED: the pool's auto-return policy always wins. 'default' follows the pool setting (current pool default: ${
             if (settingsStore.settingsFlow.value.sessionPoolOf(conversationId)?.autoReturnEnabled == true) "ON" else "OFF"
         }); 'on' asks the receiver to automatically send its final answer back after finishing; 'off' disables it.
         auto_return_mode controls how that auto-return is delivered: 'inherit' follows the original mode of this message,
@@ -205,7 +212,10 @@ private fun buildSessionPoolSendTool(
             autoReturnMode = autoReturnMode,
         )
         store.append(message)
-        val shouldReturn = shouldReturnToSender(pool.autoReturnEnabled, message)
+        val policy = pool.effectiveAutoReturnPolicy()
+        // passive 投递永久纯静默：只落盘，不插卡、不拉起
+        val canStartTurn = mode == "active"
+        val shouldReturn = policy != AutoReturnPolicy.OFF && canStartTurn
         var autoReturnArmed = false
         if (mode == "active") {
             // 主动模式：作为通知注入目标会话，空闲时会主动开一轮（不是真正的 USER 消息）
@@ -219,9 +229,13 @@ private fun buildSessionPoolSendTool(
                     ),
                 )
             }.getOrDefault(false)
-            if (posted && shouldReturn) {
+            if (posted) {
+                store.markNotified(setOf(message.id), target.conversationId)
+            }
+            if (posted && canStartTurn) {
+                // 不论 policy 是否为 OFF 都要挂着，错误回传靠它找到待处理消息
                 store.setAwaitingReply(setOf(message.id), true)
-                autoReturnArmed = true
+                autoReturnArmed = shouldReturn
             }
         }
         val payload = buildJsonObject {
@@ -232,6 +246,7 @@ private fun buildSessionPoolSendTool(
             put("active_turn_started", mode == "active")
             put("return_to_sender", returnToSender.name.lowercase())
             put("auto_return_mode", autoReturnMode.name.lowercase())
+            put("auto_return_policy", policy.name.lowercase())
             put("auto_return_expected", autoReturnArmed)
         }
         listOf(UIMessagePart.Text(payload.toString()))
@@ -271,13 +286,16 @@ private fun buildSessionPoolReceiveTool(
             .take(limit)
         if (unread.isNotEmpty()) {
             store.markRead(unread.map { it.id }.toSet(), conversationId)
-            val returnable = unread.filter { shouldReturnToSender(pool.autoReturnEnabled, it) && !it.failed }
+            val returnable = unread.filter {
+                resolveAutoReturn(pool, it) != AutoReturnDecision.None && !it.failed
+            }
             if (returnable.isNotEmpty()) {
                 store.setAwaitingReply(returnable.map { it.id }.toSet(), true)
             }
         }
         val payload = buildJsonObject {
             put("pool", pool.name)
+            put("auto_return_policy", pool.effectiveAutoReturnPolicy().name.lowercase())
             put("count", unread.size)
             putJsonArray("messages") {
                 unread.forEach { message ->
@@ -291,6 +309,7 @@ private fun buildSessionPoolReceiveTool(
                         put("is_auto_reply", message.isAutoReply)
                         put("hop_count", message.hopCount)
                         put("failed", message.failed)
+                        put("is_error_report", message.isErrorReport)
                         put("content", message.content)
                     })
                 }

@@ -8,6 +8,8 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.anonymous.AnonymousHostConfig
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_OCR_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_SUGGESTION_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
@@ -21,6 +23,7 @@ import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.sessionpool.AutoReturnMode
+import me.rerere.rikkahub.data.sessionpool.AutoReturnPolicy
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.PresetThemes
@@ -52,6 +55,14 @@ data class SessionPoolMember(
     val active: Boolean = true,
 )
 
+/** 静默消息处理方式：只落盘 / 插入通知卡 / 插入并拉起一轮 */
+@Serializable
+enum class SilentNotifyBehavior {
+    SILENT,
+    NOTICE,
+    ACTIVE,
+}
+
 /** 会话池：多个会话之间互相发送消息的受控通道 */
 @Serializable
 data class SessionPoolConfig(
@@ -62,15 +73,41 @@ data class SessionPoolConfig(
     val createdAt: Long = System.currentTimeMillis(),
     /** 池级「自动回传（默认）」开关；默认关闭 */
     val autoReturnEnabled: Boolean = false,
-    /** 池级默认回传投递方式；inherit 表示跟随原消息 mode */
+    /** 池级默认回传投递方式；inherit 表示跟随原消息 mode（旧字段，仅兼容） */
     val autoReturnMode: AutoReturnMode = AutoReturnMode.INHERIT,
+    /** 池级自动回传策略；null = 未设置，按旧字段迁移；显式 OFF 也能关掉 */
+    val autoReturnPolicy: AutoReturnPolicy? = null,
+    /** 旧字段：true 等价 NOTICE，保留只读兼容旧数据 */
+    val silentNotifyEnabled: Boolean = false,
+    /** 静默消息处理方式 */
+    val silentNotifyBehavior: SilentNotifyBehavior = SilentNotifyBehavior.SILENT,
 )
+
+/** 旧配置迁移：新字段优先（包括显式 OFF），null 时按旧字段推导 */
+fun SessionPoolConfig.effectiveAutoReturnPolicy(): AutoReturnPolicy {
+    autoReturnPolicy?.let { return it }
+    if (!autoReturnEnabled) return AutoReturnPolicy.OFF
+    return when (autoReturnMode) {
+        AutoReturnMode.ACTIVE -> AutoReturnPolicy.FORCED_ACTIVE
+        AutoReturnMode.PASSIVE -> AutoReturnPolicy.FORCED_PASSIVE
+        AutoReturnMode.INHERIT -> AutoReturnPolicy.FORCED_PASSIVE
+    }
+}
+
+/** 旧配置迁移：silentNotifyEnabled=true 视为 NOTICE；新字段优先 */
+fun SessionPoolConfig.effectiveSilentNotifyBehavior(): SilentNotifyBehavior =
+    if (silentNotifyBehavior == SilentNotifyBehavior.SILENT && silentNotifyEnabled) {
+        SilentNotifyBehavior.NOTICE
+    } else {
+        silentNotifyBehavior
+    }
 
 @Serializable
 data class Settings(
     @Transient
     val init: Boolean = false,
     val dynamicColor: Boolean = true,
+    val anonymousSubagentEnabled: Boolean = true,
     val themeId: String = PresetThemes[0].id,
     val customThemes: List<CustomTheme> = emptyList(),
     val developerMode: Boolean = false,
@@ -134,6 +171,10 @@ data class Settings(
         setOf(FileWhitelistPreset.BEAUTIFICATION, FileWhitelistPreset.SESSION_POOL),
     /** 会话池配置；每个会话最多加入一个池 */
     val sessionPools: List<SessionPoolConfig> = emptyList(),
+    /** 按宿主会话保存的匿名子代理初始化配置与预设 */
+    val anonymousHostConfigs: List<AnonymousHostConfig> = emptyList(),
+    /** 扩散模式预设目录；只作为可复用目录，不全局应用 */
+    val diffusionLifecyclePresets: List<DiffusionLifecyclePreset> = emptyList(),
     val sponsorAlertDismissedAt: Int = 0,
 ) {
     companion object {

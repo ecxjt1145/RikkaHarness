@@ -70,6 +70,8 @@ class LocalTools(
         includeDiffusion: Boolean = true,
         diffusionController: DiffusionToolController? = null,
         conversationId: Uuid? = null,
+        isAnonymous: Boolean = false,
+        includeAnonymousTools: Boolean = true,
     ): List<Tool> {
         val tools = mutableListOf<Tool>()
         if (options.contains(LocalToolOption.JavascriptEngine)) {
@@ -102,10 +104,16 @@ class LocalTools(
         }
         // 只有已经加入某个会话池的会话才暴露会话池工具；
         // 工具内部还会再按 poolId / 成员标签做一次强制校验。
-        if (options.contains(LocalToolOption.SessionPool) && conversationId != null &&
+        if (!isAnonymous && options.contains(LocalToolOption.SessionPool) && conversationId != null &&
             settingsStore.settingsFlow.value.sessionPoolOf(conversationId) != null
         ) {
             tools.addAll(buildSessionPoolTools(settingsStore, sessionPoolStore, conversationId))
+        }
+        // 匿名子代理工具只在非匿名宿主会话、且全局开关打开时注册
+        if (includeAnonymousTools && !isAnonymous && conversationId != null &&
+            settingsStore.settingsFlow.value.anonymousSubagentEnabled
+        ) {
+            tools.addAll(buildAnonymousTools(conversationId))
         }
         if (includeDiffusion && options.contains(LocalToolOption.DiffusionMode) && diffusionController != null) {
             tools.add(createDiffusionModeTool(diffusionController))

@@ -44,6 +44,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.NodeFavoriteTarget
 import me.rerere.rikkahub.data.model.getAssistantOf
+import me.rerere.rikkahub.data.model.effectiveDiffusionPresetIds
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.service.ChatDebugLog
@@ -257,6 +258,20 @@ class ChatVM(
     fun setDiffusionToolMounted(toolName: String, mounted: Boolean) {
         viewModelScope.launch {
             chatService.setDiffusionToolMounted(_conversationId, toolName, mounted)
+        }
+    }
+
+    fun toggleDiffusionPreset(presetId: Uuid) {
+        viewModelScope.launch {
+            val current = conversation.value.config?.effectiveDiffusionPresetIds().orEmpty()
+            val next = if (presetId in current) current - presetId else current + presetId
+            chatService.setDiffusionPresets(_conversationId, next)
+        }
+    }
+
+    fun clearDiffusionPresets() {
+        viewModelScope.launch {
+            chatService.setDiffusionPresets(_conversationId, emptyList())
         }
     }
 

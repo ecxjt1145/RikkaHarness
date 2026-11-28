@@ -3,13 +3,17 @@ package me.rerere.rikkahub.ui.pages.chat
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
@@ -42,11 +46,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -73,15 +79,18 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.LeftToRightListBullet
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.hugeicons.stroke.MessageAdd01
+import me.rerere.hugeicons.stroke.MessageMultiple01
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Share04
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.service.ChatError
@@ -305,7 +314,17 @@ private fun ChatPageContent(
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val workspaceRepository: WorkspaceRepository = koinInject()
+    val conversationRepository: ConversationRepository = koinInject()
     val sessionActivity by vm.sessionActivity.collectAsStateWithLifecycle()
+    val anonymousHostTitle by produceState<String?>(
+        initialValue = null,
+        conversation.isAnonymous,
+        conversation.parentId,
+    ) {
+        value = conversation.parentId?.let { parentId ->
+            conversationRepository.getConversationById(parentId)?.title
+        }
+    }
 
     var previewMode by rememberSaveable { mutableStateOf(false) }
     val selectionState = rememberChatSelectionState()
@@ -354,34 +373,44 @@ private fun ChatPageContent(
         AssistantBackground(setting = setting, modifier = Modifier.hazeSource(hazeState))
         Scaffold(
             topBar = {
-                TopBar(
-                    settings = setting,
-                    assistant = assistant,
-                    chatModel = currentChatModel,
-                    conversation = conversation,
-                    bigScreen = bigScreen,
-                    drawerState = drawerState,
-                    hazeState = hazeState,
-                    showCapsuleBackground = listScrolledUnderTopBar,
-                    onNewChat = {
-                        navigateToChatPage(navController)
-                    },
-                    onShowOverview = {
-                        selectionState.selecting = false
-                        previewMode = true
-                    },
-                    onExport = {
-                        // 跟消息上的分享一样进入多选，默认全选，用户可以再挑
-                        previewMode = false
-                        selectionState.start(conversation.messageNodes.map { it.id })
-                    },
-                    onDelete = {
-                        showDeleteConfirm = true
-                    },
-                    onUpdateTitle = {
-                        vm.updateTitle(it)
+                Column {
+                    TopBar(
+                        settings = setting,
+                        assistant = assistant,
+                        chatModel = currentChatModel,
+                        conversation = conversation,
+                        bigScreen = bigScreen,
+                        drawerState = drawerState,
+                        hazeState = hazeState,
+                        showCapsuleBackground = listScrolledUnderTopBar,
+                        onNewChat = {
+                            navigateToChatPage(navController)
+                        },
+                        onShowOverview = {
+                            selectionState.selecting = false
+                            previewMode = true
+                        },
+                        onExport = {
+                            // 跟消息上的分享一样进入多选，默认全选，用户可以再挑
+                            previewMode = false
+                            selectionState.start(conversation.messageNodes.map { it.id })
+                        },
+                        onDelete = {
+                            showDeleteConfirm = true
+                        },
+                        onUpdateTitle = {
+                            vm.updateTitle(it)
+                        }
+                    )
+                    if (conversation.isAnonymous) {
+                        AnonymousChildBanner(
+                            hostTitle = anonymousHostTitle,
+                            onEdit = {
+                                navController.navigate(Screen.AnonymousEdit(conversation.id.toString()))
+                            },
+                        )
                     }
-                )
+                }
             },
             bottomBar = {
                 val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
@@ -552,6 +581,7 @@ private fun ChatPageContent(
                 assistant = assistant,
                 chatModel = currentChatModel,
                 vm = vm,
+                navController = navController,
                 attachmentPickerActions = attachmentPickerActions,
                 onStartVoiceMode = onStartVoiceMode,
                 onDismiss = { showFilesSheet = false },
@@ -568,6 +598,7 @@ private fun ChatFilesPickerSheet(
     assistant: Assistant,
     chatModel: Model?,
     vm: ChatVM,
+    navController: Navigator,
     attachmentPickerActions: ChatAttachmentPickerActions,
     onStartVoiceMode: () -> Unit,
     onDismiss: () -> Unit,
@@ -598,6 +629,12 @@ private fun ChatFilesPickerSheet(
             mcpManager = vm.mcpManager,
             mountedDiffusionTools = conversation.config?.mountedDiffusionTools.orEmpty(),
             onSetDiffusionToolMounted = vm::setDiffusionToolMounted,
+            onToggleDiffusionPreset = vm::toggleDiffusionPreset,
+            onClearDiffusionPresets = vm::clearDiffusionPresets,
+            onManageDiffusionPresets = {
+                dismissAll()
+                navController.navigate(Screen.SettingDiffusionMode)
+            },
             onCompressContext = vm::handleCompressContext,
             onUpdateAssistant = vm::updateAssistant,
             onUpdateWorkspaceCwd = vm::updateWorkspaceCwd,
@@ -631,6 +668,41 @@ private fun ChatFilesPickerSheet(
                 }
             } else null,
         )
+    }
+}
+
+@Composable
+private fun AnonymousChildBanner(hostTitle: String?, onEdit: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = HugeIcons.MessageMultiple01,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = "匿名子会话 · 宿主：${hostTitle ?: "加载中"}",
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = onEdit,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+            ) {
+                Text("自定义")
+            }
+        }
     }
 }
 

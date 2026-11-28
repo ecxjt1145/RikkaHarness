@@ -20,6 +20,7 @@ import me.rerere.ai.ui.limitContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionRuntimeSnapshot
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
 import me.rerere.ai.agent.expandNotices
@@ -45,6 +46,8 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.model.effectiveDiffusionPresetIds
+import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
@@ -105,26 +108,45 @@ class ChatRequestFactory(
         settings: Settings,
         conversation: Conversation,
         onMountedToolsChanged: suspend (Set<String>) -> Unit = {},
+        onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit = {},
     ): ChatTurnContext {
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
         val assistant = settings.getAssistantOf(conversation)
         val model = settings.getChatModelOf(conversation)
             ?: throw IllegalStateException("No chat model selected")
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
+        val providerSetting = if (conversation.isAnonymous && conversation.config?.customModeEnabled == true) {
+            conversation.config.streamOutputOverride?.let { provider.withStreamOutput(it) } ?: provider
+        } else {
+            provider
+        }
+        val diffusionPresets = conversation.config
+            ?.effectiveDiffusionPresetIds()
+            .orEmpty()
+            .mapNotNull { id ->
+                settings.diffusionLifecyclePresets.firstOrNull { it.id == id && it.enabled }
+            }
         val toolSession = chatToolFactory.createSession(
             settings = settings,
             assistant = assistant,
             model = model,
             conversationId = conversation.id,
+            isAnonymous = conversation.isAnonymous,
             workspaceCwd = conversation.workspaceCwd,
             initialMountedTools = conversation.config?.mountedDiffusionTools ?: emptySet(),
+            diffusionPresets = diffusionPresets,
+            initialDiffusionMountStates = conversation.config?.diffusionMountStates.orEmpty(),
+            initialDiffusionLastAutoUnmount = conversation.config?.diffusionLastAutoUnmount,
+            allowIdleExpiry = !conversation.isAwaitingToolApproval,
+            diffusionUserTurnCount = conversation.config?.diffusionUserTurnCount ?: 0,
             onMountedToolsChanged = onMountedToolsChanged,
+            onDiffusionStateChanged = onDiffusionStateChanged,
         )
         return ChatTurnContext(
             settings = settings,
             assistant = assistant,
             model = model,
-            providerSetting = provider,
+            providerSetting = providerSetting,
             conversationId = conversation.id,
             conversationSystemPrompt = conversation.customSystemPrompt,
             workspaceCwd = conversation.workspaceCwd,
@@ -257,6 +279,7 @@ class ChatRequestFactory(
             settings = turn.settings,
             processingStatus = processingStatus,
             workspaceCwd = turn.workspaceCwd,
+            conversationId = turn.conversationId,
         ).expandNotices()
         val params = TextGenerationParams(
             model = turn.model,

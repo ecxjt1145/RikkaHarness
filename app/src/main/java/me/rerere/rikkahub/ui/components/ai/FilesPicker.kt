@@ -76,6 +76,7 @@ import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.effectiveDiffusionPresetIds
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
@@ -111,6 +112,9 @@ internal fun FilesPicker(
     mcpManager: McpManager,
     mountedDiffusionTools: Set<String> = emptySet(),
     onSetDiffusionToolMounted: (String, Boolean) -> Unit = { _, _ -> },
+    onToggleDiffusionPreset: (Uuid) -> Unit = {},
+    onClearDiffusionPresets: () -> Unit = {},
+    onManageDiffusionPresets: () -> Unit = {},
     onCompressContext: (additionalPrompt: String, keepRecentMessages: Int) -> Job,
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateWorkspaceCwd: (String?) -> Unit,
@@ -171,6 +175,10 @@ internal fun FilesPicker(
             FilesPickerPage.EXTENSIONS -> ExtensionPickerPage(
                 assistant = assistant,
                 settings = settings,
+                selectedDiffusionPresetIds = conversation.config?.effectiveDiffusionPresetIds().orEmpty(),
+                onToggleDiffusionPreset = onToggleDiffusionPreset,
+                onClearDiffusionPresets = onClearDiffusionPresets,
+                onManageDiffusionPresets = onManageDiffusionPresets,
                 onUpdateAssistant = onUpdateAssistant,
                 onBack = { page = FilesPickerPage.MAIN },
                 onDismissAll = onDismiss,
@@ -471,6 +479,10 @@ private fun WorkspacePickerListItem(
 private fun ExtensionPickerPage(
     assistant: Assistant,
     settings: Settings,
+    selectedDiffusionPresetIds: List<Uuid>,
+    onToggleDiffusionPreset: (Uuid) -> Unit,
+    onClearDiffusionPresets: () -> Unit,
+    onManageDiffusionPresets: () -> Unit,
     onUpdateAssistant: (Assistant) -> Unit,
     onBack: () -> Unit,
     onDismissAll: () -> Unit,
@@ -495,6 +507,11 @@ private fun ExtensionPickerPage(
             assistant = assistant,
             settings = settings,
             onUpdate = onUpdateAssistant,
+            diffusionPresets = settings.diffusionLifecyclePresets,
+            selectedDiffusionPresetIds = selectedDiffusionPresetIds,
+            onToggleDiffusionPreset = onToggleDiffusionPreset,
+            onClearDiffusionPresets = onClearDiffusionPresets,
+            onManageDiffusionPresets = onManageDiffusionPresets,
             modifier = Modifier.weight(1f),
             onNavigateToQuickMessages = {
                 onDismissAll()

@@ -9,11 +9,19 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionScope
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSharedRules
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionToolRule
+import me.rerere.rikkahub.data.anonymous.AnonymousHostConfig
+import me.rerere.rikkahub.data.anonymous.AnonymousModelPreset
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Tag
+import me.rerere.rikkahub.privilege.PrivilegeChannelType
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.search.SearchCommonOptions
@@ -136,6 +144,8 @@ private val SAMPLE = Settings(
     suggestionPrompt = "suggestion",
     ocrModelId = id(5),
     ocrPrompt = "ocr",
+    phoneUseBlockedApps = listOf("com.example.blocked"),
+    phoneUsePrivilegeChannel = PrivilegeChannelType.ROOT,
     enableAutoCompress = false,
     autoCompressThreshold = 0.9f,
     assistantId = id(20),
@@ -167,6 +177,43 @@ private val SAMPLE = Settings(
     webServerAccessPassword = "secret",
     webServerLocalhostOnly = true,
     backupReminderConfig = BackupReminderConfig(enabled = true),
+    enabledFileWhitelistPresets = setOf(FileWhitelistPreset.SESSION_POOL),
+    sessionPools = listOf(SessionPoolConfig(id = id(40), name = "pool")),
+    anonymousSubagentEnabled = false,
+    anonymousHostConfigs = listOf(
+        AnonymousHostConfig(
+            hostConversationId = id(41),
+            aiCustomizationEnabled = true,
+            defaultModelId = id(1),
+            defaultSystemPrompt = "host prompt",
+            modelPresets = listOf(
+                AnonymousModelPreset(
+                    id = id(42),
+                    name = "model",
+                    description = "desc",
+                    modelId = id(1),
+                )
+            ),
+        )
+    ),
+    diffusionLifecyclePresets = listOf(
+        DiffusionLifecyclePreset(
+            id = id(43),
+            name = "lifecycle",
+            description = "desc",
+            scope = DiffusionScope.Selected(
+                listOf(DiffusionEntryRef("local", "get_time_info", "get_time_info"))
+            ),
+            sharedRules = DiffusionSharedRules(idleTimeoutMillis = 60_000),
+            toolRules = listOf(
+                DiffusionToolRule(
+                    target = DiffusionEntryRef("local", "get_time_info", "get_time_info"),
+                    idleTimeoutMillis = 30_000,
+                    unmountOnModelChange = true,
+                )
+            ),
+        )
+    ),
     sponsorAlertDismissedAt = 7,
 )
 
@@ -194,6 +241,8 @@ private val STORED_KEYS = setOf(
     "suggestion_prompt",
     "ocr_model",
     "ocr_prompt",
+    "phone_use_blocked_apps",
+    "phone_use_privilege_channel",
     "enable_auto_compress",
     "auto_compress_threshold",
     "providers",
@@ -221,6 +270,11 @@ private val STORED_KEYS = setOf(
     "mode_injections",
     "lorebooks",
     "quick_messages",
+    "session_pools",
+    "anonymous_host_configs",
+    "anonymous_subagent_enabled",
+    "diffusion_lifecycle_presets",
+    "enabled_file_whitelist_presets",
     "backup_reminder_config",
     "sponsor_alert_dismissed_at",
 )

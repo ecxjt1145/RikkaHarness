@@ -281,6 +281,12 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.setting_page_session_pool)) },
                     )
                     item(
+                        onClick = { navController.navigate(Screen.SettingDiffusionMode) },
+                        leadingContent = { CardGroupIcon(HugeIcons.AiMagic, containerColor = containerColor, contentColor = contentColor) },
+                        supportingContent = { Text("管理扩散工具的空闲、模型切换和挂载生命周期预设") },
+                        headlineContent = { Text("扩散模式") },
+                    )
+                    item(
                         onClick = { navController.navigate(Screen.SettingWeb) },
                         leadingContent = { CardGroupIcon(HugeIcons.ServerStack01, containerColor = containerColor, contentColor = contentColor) },
                         supportingContent = { Text(stringResource(R.string.setting_page_web_server_desc)) },

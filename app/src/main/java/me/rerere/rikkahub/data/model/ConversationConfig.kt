@@ -6,6 +6,8 @@ import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionMountState
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.getAssistantById
@@ -35,10 +37,31 @@ data class ConversationConfig(
     val hiddenLocalTools: List<LocalToolOption> = emptyList(),
     // 扩散模式中已挂载的隐藏工具/技能名。只属于当前会话，不改变助手的暴露状态。
     val mountedDiffusionTools: Set<String> = emptySet(),
+    // 当前会话选择的扩散生命周期预设；null = 手动模式
+    @Deprecated("Use diffusionPresetIds; retained for deserializing older data.")
+    val diffusionPresetId: Uuid? = null,
+    // 多预设选择；列表顺序即优先级
+    val diffusionPresetIds: List<Uuid> = emptyList(),
+    // 会话级扩散挂载元数据；按稳定 ref 记录，不按显示名猜测
+    val diffusionMountStates: List<DiffusionMountState> = emptyList(),
+    val diffusionLastAutoUnmount: DiffusionAutoUnmount? = null,
+    // 用户发起的真实轮数；notice/subagent/压缩步骤不增加
+    val diffusionUserTurnCount: Long = 0,
+    // 匿名子会话本地覆盖；null = 继承宿主所属助手
+    val systemPromptOverride: String? = null,
+    val temperatureOverride: Float? = null,
+    val topPOverride: Float? = null,
+    val streamOutputOverride: Boolean? = null,
+    val contextMessageLimitOverride: Int? = null,
+    val customModeEnabled: Boolean = false,
 )
 
+/** Id order is priority order. Falls back to the legacy single-id field. */
+fun ConversationConfig.effectiveDiffusionPresetIds(): List<Uuid> =
+    diffusionPresetIds.ifEmpty { listOfNotNull(diffusionPresetId) }
+
 // 内置搜索是模型的开关，不在助手上，由调用方另行填入
-private fun Assistant.toConversationConfig() = ConversationConfig(
+fun Assistant.toConversationConfig() = ConversationConfig(
     chatModelId = chatModelId,
     reasoningLevel = reasoningLevel,
     enableWebSearch = enableWebSearch,
@@ -91,6 +114,17 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
                     settings.findModelById(updated.chatModelId)?.tools?.contains(BuiltInTools.Search) == true
                 },
                 mountedDiffusionTools = config.mountedDiffusionTools,
+                diffusionPresetId = config.diffusionPresetId,
+                diffusionPresetIds = config.diffusionPresetIds,
+                diffusionMountStates = config.diffusionMountStates,
+                diffusionLastAutoUnmount = config.diffusionLastAutoUnmount,
+                diffusionUserTurnCount = config.diffusionUserTurnCount,
+                systemPromptOverride = config.systemPromptOverride,
+                temperatureOverride = config.temperatureOverride,
+                topPOverride = config.topPOverride,
+                streamOutputOverride = config.streamOutputOverride,
+                contextMessageLimitOverride = config.contextMessageLimitOverride,
+                customModeEnabled = config.customModeEnabled,
             ),
             modeInjectionIds = updated.modeInjectionIds,
             lorebookIds = updated.lorebookIds,
@@ -115,16 +149,40 @@ fun Assistant.withoutConversationFields(conversation: Conversation, stored: Assi
 fun Settings.getStoredAssistantOf(conversation: Conversation): Assistant =
     getAssistantById(conversation.assistantId) ?: getCurrentAssistant()
 
+/** 子会话视角的助手：基线取宿主所属助手，再叠加本地覆盖 */
+fun Settings.getAssistantOfAnonymous(child: Conversation, host: Conversation): Assistant {
+    val base = getStoredAssistantOf(host)
+    val cfg = child.config ?: return base
+    if (!cfg.customModeEnabled) return base
+    return base.copy(
+        systemPrompt = cfg.systemPromptOverride ?: base.systemPrompt,
+        temperature = cfg.temperatureOverride ?: base.temperature,
+        topP = cfg.topPOverride ?: base.topP,
+        streamOutput = cfg.streamOutputOverride ?: base.streamOutput,
+        contextMessageLimit = cfg.contextMessageLimitOverride ?: base.contextMessageLimit,
+    )
+}
+
 /** 会话所属的助手（会话视角）。 */
 fun Settings.getAssistantOf(conversation: Conversation): Assistant {
     val assistant = getStoredAssistantOf(conversation).withConversation(conversation)
     if (conversation.config == null) return assistant
     // 助手自身的失效引用在读取设置时已清理，会话上固定的这份在这里滤掉
-    return assistant.copy(
+    val filtered = assistant.copy(
         mcpServers = assistant.mcpServers.filterTo(mutableSetOf()) { id -> mcpServers.any { it.id == id } },
         modeInjectionIds = assistant.modeInjectionIds
             .filterTo(mutableSetOf()) { id -> modeInjections.any { it.id == id } },
         lorebookIds = assistant.lorebookIds.filterTo(mutableSetOf()) { id -> lorebooks.any { it.id == id } },
+    )
+    val config = conversation.config
+    if (!conversation.isAnonymous || !config.customModeEnabled) return filtered
+    // 匿名子会话的自定义模式：仅覆盖这里列出的生成参数，其余仍继承宿主所属助手。
+    return filtered.copy(
+        systemPrompt = config.systemPromptOverride ?: filtered.systemPrompt,
+        temperature = config.temperatureOverride ?: filtered.temperature,
+        topP = config.topPOverride ?: filtered.topP,
+        streamOutput = config.streamOutputOverride ?: filtered.streamOutput,
+        contextMessageLimit = config.contextMessageLimitOverride ?: filtered.contextMessageLimit,
     )
 }
 

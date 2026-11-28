@@ -1,0 +1,231 @@
+package me.rerere.rikkahub.ui.pages.setting
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.AiMagic
+import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionScope
+import me.rerere.rikkahub.data.ai.tools.diffusion.effectiveTriggers
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.theme.CustomColors
+import org.koin.compose.koinInject
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingDiffusionModePage() {
+    val settingsStore: SettingsStore = koinInject()
+    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+    val navController = LocalNavController.current
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var entrancePlayed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entrancePlayed = true }
+    val presets = settings.diffusionLifecyclePresets
+
+    Scaffold(
+        topBar = {
+            LargeFlexibleTopAppBar(
+                title = { Text("扩散模式") },
+                navigationIcon = { BackButton() },
+                scrollBehavior = scrollBehavior,
+                colors = CustomColors.topBarColors,
+            )
+        },
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = CustomColors.topBarColors.containerColor,
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            item {
+                Text(
+                    text = "预设可复用于多个会话；只有会话里选中的预设才会生效。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                )
+            }
+
+            if (presets.isEmpty()) {
+                item {
+                    AnimatedVisibility(
+                        visible = entrancePlayed,
+                        enter = fadeIn(tween(220, delayMillis = 0)) +
+                            slideInVertically(
+                                animationSpec = tween(220, delayMillis = 0),
+                                initialOffsetY = { it / 6 },
+                            ),
+                        modifier = Modifier.animateItem(),
+                    ) {
+                        Surface(
+                            shape = cardGroupItemShape(0, 1),
+                            color = CustomColors.listItemColors.containerColor,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            ListItem(
+                                colors = CustomColors.listItemColors,
+                                headlineContent = { Text("还没有扩散生命周期预设") },
+                                supportingContent = { Text("点击下方新建一套可复用的规则") },
+                            )
+                        }
+                    }
+                }
+            } else {
+                itemsIndexed(
+                    items = presets,
+                    key = { _, preset -> preset.id.toString() },
+                ) { index, preset ->
+                    AnimatedVisibility(
+                        visible = entrancePlayed,
+                        enter = fadeIn(tween(220, delayMillis = staggerDelay(index))) +
+                            slideInVertically(
+                                animationSpec = tween(220, delayMillis = staggerDelay(index)),
+                                initialOffsetY = { it / 6 },
+                            ),
+                        modifier = Modifier.animateItem(),
+                    ) {
+                        DiffusionPresetRow(
+                            preset = preset,
+                            index = index,
+                            count = presets.size,
+                            onClick = {
+                                navController.navigate(Screen.DiffusionPresetEditor(preset.id.toString()))
+                            },
+                        )
+                    }
+                }
+            }
+
+            item {
+                AnimatedVisibility(
+                    visible = entrancePlayed,
+                    enter = fadeIn(tween(220, delayMillis = 180)) +
+                        slideInVertically(
+                            animationSpec = tween(220, delayMillis = 180),
+                            initialOffsetY = { it / 6 },
+                        ),
+                    modifier = Modifier.animateItem(),
+                ) {
+                CardGroup(modifier = Modifier.padding(top = 8.dp)) {
+                    item(
+                        onClick = { navController.navigate(Screen.DiffusionPresetEditor("new")) },
+                        leadingContent = {
+                            CardGroupIcon(
+                                icon = HugeIcons.Add01,
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        },
+                        headlineContent = { Text("新建扩散预设") },
+                        supportingContent = { Text("创建一套可复用的生命周期规则") },
+                    )
+                }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiffusionPresetRow(
+    preset: DiffusionLifecyclePreset,
+    index: Int,
+    count: Int,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = cardGroupItemShape(index, count),
+        color = CustomColors.listItemColors.containerColor,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        ListItem(
+            colors = CustomColors.listItemColors,
+            leadingContent = {
+                CardGroupIcon(
+                    icon = HugeIcons.AiMagic,
+                    containerColor = if (preset.enabled) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    contentColor = if (preset.enabled) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            },
+            headlineContent = {
+                Text(
+                    text = preset.name.ifBlank { "未命名预设" } +
+                        if (preset.enabled) "" else "（已停用）",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            supportingContent = {
+                Text(
+                    text = "${presetSummary(preset)} · ${presetIdleSummary(preset)}",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            trailingContent = {
+                Icon(HugeIcons.ArrowRight01, contentDescription = "编辑")
+            },
+        )
+    }
+}
+
+private fun staggerDelay(index: Int): Int = (index * 50).coerceAtMost(180)
+
+internal fun presetSummary(preset: DiffusionLifecyclePreset): String {
+    val scope = when (val value = preset.scope) {
+        DiffusionScope.All -> "全部扩散条目"
+        is DiffusionScope.Selected -> "指定 ${value.entries.size} 个条目"
+    }
+    val shared = preset.sharedRules.effectiveTriggers().size
+    val tool = preset.toolRules.sumOf { it.effectiveTriggers().size }
+    return "$scope · 共享触发 $shared · 单工具触发 $tool"
+}

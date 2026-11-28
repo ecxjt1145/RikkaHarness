@@ -24,6 +24,7 @@ import me.rerere.hugeicons.stroke.Wrench01
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.model.Assistant
@@ -35,6 +36,7 @@ import me.rerere.rikkahub.ui.components.ai.ModeInjectionsContent
 import me.rerere.rikkahub.ui.components.ai.QuickMessagesContent
 import me.rerere.rikkahub.ui.components.ai.SkillsContent
 import org.koin.compose.koinInject
+import kotlin.uuid.Uuid
 
 internal enum class ExtensionTab(
     override val icon: ImageVector,
@@ -60,6 +62,11 @@ fun ExtensionSelector(
     onNavigateToQuickMessages: () -> Unit = {},
     onNavigateToPrompts: () -> Unit = {},
     onNavigateToSkills: () -> Unit = {},
+    diffusionPresets: List<DiffusionLifecyclePreset>,
+    selectedDiffusionPresetIds: List<Uuid>,
+    onToggleDiffusionPreset: (Uuid) -> Unit,
+    onClearDiffusionPresets: () -> Unit,
+    onManageDiffusionPresets: () -> Unit,
 ) {
     val skillManager: SkillManager = koinInject()
     var skills by remember { mutableStateOf<List<SkillMetadata>>(emptyList()) }
@@ -189,6 +196,11 @@ fun ExtensionSelector(
                     LocalToolsContent(
                         assistant = assistant,
                         onUpdate = onUpdate,
+                        diffusionPresets = diffusionPresets,
+                        selectedDiffusionPresetIds = selectedDiffusionPresetIds,
+                        onToggleDiffusionPreset = onToggleDiffusionPreset,
+                        onClearDiffusionPresets = onClearDiffusionPresets,
+                        onManageDiffusionPresets = onManageDiffusionPresets,
                     )
                 }
             }

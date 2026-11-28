@@ -80,6 +80,9 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
     listOf(
         // UI设置
         plain(DYNAMIC_COLOR, Settings::dynamicColor) { copy(dynamicColor = it) },
+        plain(ANONYMOUS_SUBAGENT_ENABLED, Settings::anonymousSubagentEnabled) {
+            copy(anonymousSubagentEnabled = it)
+        },
         plain(THEME_ID, Settings::themeId) { copy(themeId = it) },
         json(CUSTOM_THEMES, Settings::customThemes) { copy(customThemes = it) },
         json(DISPLAY_SETTING, Settings::displaySetting) { copy(displaySetting = it) },
@@ -175,6 +178,19 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         json(MODE_INJECTIONS, Settings::modeInjections) { copy(modeInjections = it) },
         json(LOREBOOKS, Settings::lorebooks) { copy(lorebooks = it) },
         json(QUICK_MESSAGES, Settings::quickMessages) { copy(quickMessages = it) },
+
+        // 会话池
+        json(SESSION_POOLS, Settings::sessionPools) { copy(sessionPools = it) },
+        // 匿名子代理宿主配置与预设
+        json(ANONYMOUS_HOST_CONFIGS, Settings::anonymousHostConfigs) {
+            copy(anonymousHostConfigs = it)
+        },
+        json(DIFFUSION_LIFECYCLE_PRESETS, Settings::diffusionLifecyclePresets) {
+            copy(diffusionLifecyclePresets = it)
+        },
+        json(ENABLED_FILE_WHITELIST_PRESETS, Settings::enabledFileWhitelistPresets) {
+            copy(enabledFileWhitelistPresets = it)
+        },
 
         // 备份提醒
         json(BACKUP_REMINDER_CONFIG, Settings::backupReminderConfig) { copy(backupReminderConfig = it) },

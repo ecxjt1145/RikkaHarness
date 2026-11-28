@@ -6,12 +6,14 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
+import kotlin.uuid.Uuid
 
 class TransformerContext(
     val context: Context,
     val model: Model,
     val assistant: Assistant,
     val settings: Settings,
+    val conversationId: Uuid = Uuid.NIL,
     val processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     val workspaceCwd: String? = null,
 )
@@ -66,12 +68,14 @@ suspend fun List<UIMessage>.transforms(
     settings: Settings,
     processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     workspaceCwd: String? = null,
+    conversationId: Uuid = Uuid.NIL,
 ): List<UIMessage> {
     val ctx = TransformerContext(
         context = context,
         model = model,
         assistant = assistant,
         settings = settings,
+        conversationId = conversationId,
         processingStatus = processingStatus,
         workspaceCwd = workspaceCwd,
     )

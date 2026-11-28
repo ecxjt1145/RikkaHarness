@@ -102,20 +102,21 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(tool: UIMessagePart.ServerTool
 /** 发给模型的运行时通知，例如后台命令结束；展开后显示发给模型的原文 */
 @Composable
 fun ChainOfThoughtScope.ChatMessageNoticeStep(notice: UIMessagePart.Notice) {
+    val isError = notice.title.startsWith("Session pool · Error")
     ChainOfThoughtStep(
         icon = {
             Icon(
                 imageVector = HugeIcons.Notification01,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = LocalContentColor.current.copy(alpha = 0.7f),
+                tint = if (isError) MaterialTheme.colorScheme.error else LocalContentColor.current.copy(alpha = 0.7f),
             )
         },
         label = {
             Text(
                 text = notice.title,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.secondary,
+                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )

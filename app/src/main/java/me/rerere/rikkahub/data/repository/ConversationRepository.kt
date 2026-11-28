@@ -412,6 +412,9 @@ class ConversationRepository(
             workspaceCwd = conversation.workspaceCwd ?: "",
             folderId = conversation.folderId?.toString() ?: "",
             config = conversation.config?.let { JsonInstant.encodeToString(it) } ?: "",
+            parentId = conversation.parentId?.toString() ?: "",
+            isAnonymous = conversation.isAnonymous,
+            archived = conversation.archived,
         )
     }
 
@@ -434,6 +437,9 @@ class ConversationRepository(
             workspaceCwd = conversationEntity.workspaceCwd.ifEmpty { null },
             folderId = conversationEntity.folderId.ifEmpty { null }?.let { Uuid.parse(it) },
             config = conversationEntity.config.ifEmpty { null }?.let { JsonInstant.decodeFromString(it) },
+            parentId = conversationEntity.parentId.ifEmpty { null }?.let { Uuid.parse(it) },
+            isAnonymous = conversationEntity.isAnonymous,
+            archived = conversationEntity.archived,
         )
     }
 

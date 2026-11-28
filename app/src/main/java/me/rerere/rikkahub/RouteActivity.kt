@@ -123,7 +123,12 @@ import me.rerere.rikkahub.ui.pages.setting.SettingDonatePage
 import me.rerere.rikkahub.ui.pages.setting.SettingFilesPage
 import me.rerere.rikkahub.ui.pages.setting.SettingMcpDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingMcpPage
+import me.rerere.rikkahub.ui.pages.anonymous.AnonymousSessionsPage
+import me.rerere.rikkahub.ui.pages.anonymous.AnonymousEditPage
+import me.rerere.rikkahub.ui.pages.anonymous.AnonymousHostSettingsPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSessionPoolPage
+import me.rerere.rikkahub.ui.pages.setting.SettingDiffusionModePage
+import me.rerere.rikkahub.ui.pages.setting.DiffusionPresetEditorPage
 import me.rerere.rikkahub.ui.pages.setting.SettingModelPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPage
 import me.rerere.rikkahub.ui.pages.setting.SettingProviderDetailPage
@@ -526,6 +531,26 @@ class RouteActivity : ComponentActivity() {
                                 SettingSessionPoolPage()
                             }
 
+                            entry<Screen.SettingDiffusionMode> {
+                                SettingDiffusionModePage()
+                            }
+
+                            entry<Screen.DiffusionPresetEditor> { key ->
+                                DiffusionPresetEditorPage(presetId = key.presetId)
+                            }
+
+                            entry<Screen.AnonymousSessions> { key ->
+                                AnonymousSessionsPage(hostId = key.hostId)
+                            }
+
+                            entry<Screen.AnonymousEdit> { key ->
+                                AnonymousEditPage(childId = key.childId)
+                            }
+
+                            entry<Screen.AnonymousHostSettings> { key ->
+                                AnonymousHostSettingsPage(hostId = key.hostId)
+                            }
+
                             entry<Screen.SettingMcpDetail> { key ->
                                 SettingMcpDetailPage(id = Uuid.parse(key.serverId))
                             }
@@ -778,6 +803,21 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingSessionPool : Screen
+
+    @Serializable
+    data object SettingDiffusionMode : Screen
+
+    @Serializable
+    data class DiffusionPresetEditor(val presetId: String) : Screen
+
+    @Serializable
+    data class AnonymousSessions(val hostId: String) : Screen
+
+    @Serializable
+    data class AnonymousEdit(val childId: String) : Screen
+
+    @Serializable
+    data class AnonymousHostSettings(val hostId: String) : Screen
 
     @Serializable
     data class SettingMcpDetail(val serverId: String) : Screen

@@ -5,6 +5,9 @@ import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionMountState
 import me.rerere.rikkahub.data.datastore.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -184,6 +187,55 @@ class ConversationConfigTest {
         assertEquals(setOf(newInjection), conversation.modeInjectionIds)
         // 不随会话固定的字段仍然写回助手
         assertEquals(assistant.copy(quickMessageIds = updated.quickMessageIds), stored)
+    }
+
+    @Test
+    fun `legacy single diffusion preset id resolves through effective list`() {
+        val legacyId = Uuid.random()
+        @Suppress("DEPRECATION")
+        val legacy = ConversationConfig(diffusionPresetId = legacyId)
+        assertEquals(listOf(legacyId), legacy.effectiveDiffusionPresetIds())
+
+        val multi = ConversationConfig(
+            diffusionPresetId = Uuid.random(),
+            diffusionPresetIds = listOf(legacyId),
+        )
+        assertEquals(listOf(legacyId), multi.effectiveDiffusionPresetIds())
+    }
+
+    @Test
+    fun `chat page update preserves diffusion lifecycle fields`() {
+        val presetId = Uuid.random()
+        val ref = DiffusionEntryRef("local", "get_time_info", "get_time_info")
+        val mountState = DiffusionMountState(
+            ref = ref,
+            name = "get_time_info",
+            mountedAt = 10,
+            lastInvocationFinishedAt = 20,
+            mountedModelId = modelA.id,
+        )
+        val autoUnmount = DiffusionAutoUnmount(
+            ref = ref,
+            name = "get_time_info",
+            reason = "idle_timeout",
+            at = 30,
+        )
+        val bound = conversation().bindConfig(settings()).let { conversation ->
+            conversation.copy(
+                config = conversation.config?.copy(
+                    diffusionPresetId = presetId,
+                    diffusionMountStates = listOf(mountState),
+                    diffusionLastAutoUnmount = autoUnmount,
+                )
+            )
+        }
+        val updated = settings().getAssistantOf(bound).copy(reasoningLevel = ReasoningLevel.LOW)
+
+        val changed = bound.withAssistantUpdate(updated, settings())
+
+        assertEquals(presetId, changed.config?.diffusionPresetId)
+        assertEquals(listOf(mountState), changed.config?.diffusionMountStates)
+        assertEquals(autoUnmount, changed.config?.diffusionLastAutoUnmount)
     }
 
     @Test

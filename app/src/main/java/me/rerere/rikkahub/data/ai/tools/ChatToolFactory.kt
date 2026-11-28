@@ -2,13 +2,22 @@ package me.rerere.rikkahub.data.ai.tools
 
 import android.content.Context
 import android.util.Log
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpBoundTool
 import me.rerere.rikkahub.data.ai.mcp.McpManager
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecycleEngine
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionMountState
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionRuntimeSnapshot
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
+import me.rerere.rikkahub.data.ai.tools.diffusion.stableRef
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.datastore.Settings
@@ -61,7 +70,14 @@ class ChatToolFactory(
         conversationId: Uuid,
         workspaceCwd: String? = null,
         initialMountedTools: Set<String> = emptySet(),
+        diffusionPresets: List<DiffusionLifecyclePreset> = emptyList(),
+        initialDiffusionMountStates: List<DiffusionMountState> = emptyList(),
+        initialDiffusionLastAutoUnmount: DiffusionAutoUnmount? = null,
+        allowIdleExpiry: Boolean = true,
+        diffusionUserTurnCount: Long = 0,
+        isAnonymous: Boolean = false,
         onMountedToolsChanged: suspend (Set<String>) -> Unit = {},
+        onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit = {},
     ): ChatToolSession {
         val session = ChatToolSession(
             settings = settings,
@@ -70,10 +86,77 @@ class ChatToolFactory(
             conversationId = conversationId,
             workspaceCwd = workspaceCwd,
             initialMounted = initialMountedTools,
+            diffusionPresets = diffusionPresets,
+            initialMountStates = initialDiffusionMountStates,
+            initialLastAutoUnmount = initialDiffusionLastAutoUnmount,
+            allowIdleExpiry = allowIdleExpiry,
+            diffusionUserTurnCount = diffusionUserTurnCount,
+            isAnonymous = isAnonymous,
             onMountedToolsChanged = onMountedToolsChanged,
+            onDiffusionStateChanged = onDiffusionStateChanged,
         )
         session.initialize()
         return session
+    }
+
+    /**
+     * 构建扩散目录的稳定条目。设置页/会话选择器和 ChatToolSession 共用，
+     * 避免 UI 用显示名猜测 MCP 身份。
+     */
+    fun diffusionEntries(
+        settings: Settings,
+        assistant: Assistant,
+        conversationId: Uuid,
+        isAnonymous: Boolean,
+    ): List<DiffusionEntry> {
+        val hiddenMcpTools = mcpManager.getHiddenTools(assistant)
+        val hiddenLocalTools = assistant.hiddenLocalTools
+            .filter { it != LocalToolOption.DiffusionMode }
+            .flatMap { option ->
+                localTools.getTools(
+                    options = listOf(option),
+                    includeDiffusion = false,
+                    conversationId = conversationId,
+                    isAnonymous = isAnonymous,
+                    includeAnonymousTools = false,
+                )
+            }
+            .associateBy { it.name }
+        val hiddenSkills = skillManager.listSkills()
+            .filter { it.name in assistant.hiddenSkills - assistant.enabledSkills }
+        return buildList {
+            hiddenMcpTools.forEach { binding ->
+                add(
+                    DiffusionEntry(
+                        name = binding.exposedName,
+                        description = binding.tool.description.orEmpty(),
+                        kind = "mcp",
+                        server = binding.serverName,
+                        ref = binding.tool.stableRef(binding.serverId, binding.exposedName),
+                    )
+                )
+            }
+            hiddenLocalTools.values.forEach { tool ->
+                add(
+                    DiffusionEntry(
+                        name = tool.name,
+                        description = tool.description,
+                        kind = "local",
+                        ref = DiffusionEntryRef("local", tool.name, tool.name),
+                    )
+                )
+            }
+            hiddenSkills.forEach { skill ->
+                add(
+                    DiffusionEntry(
+                        name = "skill:${skill.name}",
+                        description = skill.description,
+                        kind = "skill",
+                        ref = DiffusionEntryRef("skill", skill.name, "skill:${skill.name}"),
+                    )
+                )
+            }
+        }
     }
 
     inner class ChatToolSession internal constructor(
@@ -83,10 +166,22 @@ class ChatToolFactory(
         private val conversationId: Uuid,
         private val workspaceCwd: String?,
         initialMounted: Set<String>,
+        private val diffusionPresets: List<DiffusionLifecyclePreset>,
+        initialMountStates: List<DiffusionMountState>,
+        initialLastAutoUnmount: DiffusionAutoUnmount?,
+        private val allowIdleExpiry: Boolean,
+        private val diffusionUserTurnCount: Long,
+        private val isAnonymous: Boolean,
         private val onMountedToolsChanged: suspend (Set<String>) -> Unit,
+        private val onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit,
     ) : DiffusionToolController {
         private val mounted = initialMounted.toMutableSet()
+        private var mountStates = initialMountStates
+        private var lastAutoUnmount: DiffusionAutoUnmount? = initialLastAutoUnmount
+        private var lastAutoUnmounts: List<DiffusionEntryRef> = emptyList()
+        private val inFlightRefs = mutableSetOf<DiffusionEntryRef>()
         private var cachedTools: List<Tool>? = null
+        private var lastLifecycleSnapshot: DiffusionRuntimeSnapshot? = null
 
         lateinit var initialTools: List<Tool>
             private set
@@ -100,6 +195,8 @@ class ChatToolFactory(
                     listOf(option),
                     includeDiffusion = false,
                     conversationId = conversationId,
+                    isAnonymous = isAnonymous,
+                    includeAnonymousTools = false,
                 )
             }
             .associateBy { it.name }
@@ -113,44 +210,18 @@ class ChatToolFactory(
             // 重入/持久化失败导致加载 UI 一闪而过。
             val available = entries().mapTo(LinkedHashSet()) { it.name }
             mounted.retainAll(available)
+            reconcileLifecycle()
             initialTools = tools()
         }
 
         suspend fun tools(): List<Tool> {
+            reconcileLifecycle()
             cachedTools?.let { return it }
             return buildTools(this).also { cachedTools = it }
         }
 
-        override fun entries(): List<DiffusionEntry> = buildList {
-            hiddenMcpTools.forEach { binding ->
-                add(
-                    DiffusionEntry(
-                        name = binding.exposedName,
-                        description = binding.tool.description.orEmpty(),
-                        kind = "mcp",
-                        server = binding.serverName,
-                    )
-                )
-            }
-            hiddenLocalTools.values.forEach { tool ->
-                add(
-                    DiffusionEntry(
-                        name = tool.name,
-                        description = tool.description,
-                        kind = "local",
-                    )
-                )
-            }
-            hiddenSkills.forEach { skill ->
-                add(
-                    DiffusionEntry(
-                        name = "skill:${skill.name}",
-                        description = skill.description,
-                        kind = "skill",
-                    )
-                )
-            }
-        }
+        override fun entries(): List<DiffusionEntry> =
+            this@ChatToolFactory.diffusionEntries(settings, assistant, conversationId, isAnonymous)
 
         override fun mountedNames(): Set<String> {
             val available = entries().mapTo(HashSet()) { it.name }
@@ -158,21 +229,124 @@ class ChatToolFactory(
         }
 
         override suspend fun mount(name: String): Boolean {
-            if (entries().none { it.name == name }) return false
-            if (mounted.add(name)) {
+            val result = DiffusionLifecycleEngine.mount(
+                presets = if (allowIdleExpiry) diffusionPresets else emptyList(),
+                mountedNames = mounted.toSet(),
+                mountStates = mountStates,
+                entries = entries(),
+                targetName = name,
+                now = System.currentTimeMillis(),
+                currentModelId = model.id,
+                currentTurn = diffusionUserTurnCount,
+            )
+            if (!result.mounted) return false
+            val changed = result.snapshot.mountedNames != mounted || result.snapshot.mountStates != mountStates
+            mounted.clear()
+            mounted.addAll(result.snapshot.mountedNames)
+            mountStates = result.snapshot.mountStates
+            if (result.autoUnmounted.isNotEmpty()) {
+                lastAutoUnmount = result.autoUnmounted.last()
+                lastAutoUnmounts = result.autoUnmounted.map { it.ref }
+            }
+            if (changed) {
                 cachedTools = null
                 onMountedToolsChanged(mounted.toSet())
+                onDiffusionStateChanged(snapshot())
             }
             return true
         }
 
         override suspend fun unmount(name: String): Boolean {
-            val changed = mounted.remove(name)
+            val next = DiffusionLifecycleEngine.unmount(
+                mountedNames = mounted.toSet(),
+                mountStates = mountStates,
+                entries = entries(),
+                targetName = name,
+            )
+            val changed = next.mountedNames != mounted
             if (changed) {
+                mounted.clear()
+                mounted.addAll(next.mountedNames)
+                mountStates = next.mountStates
                 cachedTools = null
                 onMountedToolsChanged(mounted.toSet())
+                onDiffusionStateChanged(snapshot())
             }
             return changed
+        }
+
+        override fun takeLastAutoUnmounts(): List<DiffusionEntryRef> {
+            val result = lastAutoUnmounts
+            lastAutoUnmounts = emptyList()
+            return result
+        }
+
+        override fun lastAutoUnmountSummary(): String? = lastAutoUnmount?.let {
+            "${it.name} · ${it.reason} · ${it.at}"
+        }
+
+        private fun snapshot(): DiffusionRuntimeSnapshot =
+            DiffusionRuntimeSnapshot(mounted.toSet(), mountStates, lastAutoUnmount)
+
+        private suspend fun reconcileLifecycle() {
+            val entriesNow = entries()
+            val protectedRefs = if (allowIdleExpiry) {
+                inFlightRefs
+            } else {
+                entriesNow.filter { it.name in mounted }.mapTo(HashSet()) { it.ref }
+            }
+            val evaluation = DiffusionLifecycleEngine.evaluate(
+                presets = if (allowIdleExpiry) diffusionPresets else emptyList(),
+                mountedNames = mounted.toSet(),
+                mountStates = mountStates,
+                entries = entriesNow,
+                now = System.currentTimeMillis(),
+                currentModelId = model.id,
+                inFlight = protectedRefs,
+                currentTurn = diffusionUserTurnCount,
+            )
+            val changed = evaluation.snapshot.mountedNames != mounted ||
+                evaluation.snapshot.mountStates != mountStates
+            if (evaluation.removed.isNotEmpty()) {
+                lastAutoUnmount = evaluation.removed.last()
+                lastAutoUnmounts = evaluation.removed.map { it.ref }
+            }
+            if (!changed) return
+            mounted.clear()
+            mounted.addAll(evaluation.snapshot.mountedNames)
+            mountStates = evaluation.snapshot.mountStates
+            cachedTools = null
+            onMountedToolsChanged(mounted.toSet())
+            onDiffusionStateChanged(snapshot())
+        }
+
+        internal suspend fun markToolInvocationStarted(ref: DiffusionEntryRef) {
+            inFlightRefs += ref
+            mountStates = DiffusionLifecycleEngine.markInvocationStarted(
+                mountStates = mountStates,
+                ref = ref,
+                now = System.currentTimeMillis(),
+                currentTurn = diffusionUserTurnCount,
+            )
+            onDiffusionStateChanged(snapshot())
+        }
+
+        internal suspend fun markToolInvocationFinished(ref: DiffusionEntryRef) {
+            inFlightRefs -= ref
+            mountStates = DiffusionLifecycleEngine.markInvocationFinished(
+                mountStates = mountStates,
+                ref = ref,
+                now = System.currentTimeMillis(),
+            )
+            onDiffusionStateChanged(snapshot())
+        }
+
+        internal fun mountedEntryRef(name: String): DiffusionEntryRef? =
+            entries().firstOrNull { it.name == name }?.ref
+
+        internal fun mountedSkillRef(name: String): DiffusionEntryRef? {
+            val ref = DiffusionEntryRef("skill", name, "skill:$name")
+            return if (mounted.any { it == "skill:$name" }) ref else null
         }
 
         internal fun mountedHiddenLocalTools(): List<Tool> =
@@ -186,6 +360,7 @@ class ChatToolFactory(
                 .toSet()
 
         internal fun assistant(): Assistant = assistant
+        internal fun isAnonymous(): Boolean = isAnonymous
         internal fun conversationId(): Uuid = conversationId
         internal fun model(): Model = model
         internal fun settings(): Settings = settings
@@ -217,6 +392,7 @@ class ChatToolFactory(
                     options = assistant.localTools,
                     diffusionController = session,
                     conversationId = session.conversationId(),
+                    isAnonymous = session.isAnonymous(),
                 )
             )
             addAll(session.mountedHiddenLocalTools())
@@ -251,7 +427,38 @@ class ChatToolFactory(
         // 文件放在本机, 只有本地 Rootfs 挂载了 /tool_outputs, 远程工作区同样读不到
         val canReadToolOutputs = workspaceTools.isNotEmpty() &&
             assistant.workspaceId?.let { workspaceRepository.getById(it.toString()) }?.capabilities()?.rootfs == true
-        return if (canReadToolOutputs) tools.map(::withOutputTruncation) else tools
+        val refsByTool = session.entries().associateBy { it.name }
+        val wrappedTools = tools.map { tool ->
+            val ref = refsByTool[tool.name]?.ref?.takeIf { tool.name in mountedNames }
+            when {
+                ref != null -> tool.copy(execute = { input ->
+                    session.markToolInvocationStarted(ref)
+                    try {
+                        tool.execute(input)
+                    } finally {
+                        session.markToolInvocationFinished(ref)
+                    }
+                })
+                tool.name == "use_skill" -> tool.copy(execute = { input ->
+                    val skillName = runCatching {
+                        input.jsonObject["name"]?.jsonPrimitive?.contentOrNull
+                    }.getOrNull()
+                    val skillRef = skillName?.let(session::mountedSkillRef)
+                    if (skillRef == null) {
+                        tool.execute(input)
+                    } else {
+                        session.markToolInvocationStarted(skillRef)
+                        try {
+                            tool.execute(input)
+                        } finally {
+                            session.markToolInvocationFinished(skillRef)
+                        }
+                    }
+                })
+                else -> tool
+            }
+        }
+        return if (canReadToolOutputs) wrappedTools.map(::withOutputTruncation) else wrappedTools
     }
 
     private fun McpBoundTool.asTool(): Tool = Tool(

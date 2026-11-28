@@ -36,6 +36,10 @@ data class Conversation(
     val workspaceCwd: String? = null,
     // 所属文件夹（助手内分组），null 表示未归入任何文件夹
     val folderId: Uuid? = null,
+    // 匿名子会话：parentId 是宿主会话；普通会话为 null/false
+    val parentId: Uuid? = null,
+    val isAnonymous: Boolean = false,
+    val archived: Boolean = false,
     @Transient
     val newConversation: Boolean = false
 ) {

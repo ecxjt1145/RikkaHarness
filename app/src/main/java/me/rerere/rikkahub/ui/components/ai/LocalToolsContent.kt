@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.ui.components.ai
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,25 +15,47 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.AiMagic
+import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.Check
+import me.rerere.hugeicons.stroke.Settings02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.mcp.McpExposure
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.localToolExposure
 import me.rerere.rikkahub.data.model.withLocalToolExposure
+import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.pages.setting.presetIdleSummary
+import me.rerere.rikkahub.ui.pages.setting.presetSummary
+import me.rerere.rikkahub.ui.theme.CustomColors
+import kotlin.uuid.Uuid
 
 private val LOCAL_TOOL_OPTIONS = listOf(
     LocalToolOption.JavascriptEngine,
@@ -57,15 +83,25 @@ fun LocalToolsContent(
     onUpdate: (Assistant) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+    diffusionPresets: List<DiffusionLifecyclePreset>,
+    selectedDiffusionPresetIds: List<Uuid>,
+    onToggleDiffusionPreset: (Uuid) -> Unit,
+    onClearDiffusionPresets: () -> Unit,
+    onManageDiffusionPresets: () -> Unit,
 ) {
     val diffusionEnabled = assistant.localTools.contains(LocalToolOption.DiffusionMode)
     val options = LOCAL_TOOL_OPTIONS
+    var showPresetPicker by remember { mutableStateOf(false) }
+    val selectedPresets = selectedDiffusionPresetIds.mapNotNull { id ->
+        diffusionPresets.firstOrNull { it.id == id && it.enabled }
+    }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
-    ) {
+    Column(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+        ) {
         item {
             Row(
                 modifier = Modifier
@@ -74,6 +110,12 @@ fun LocalToolsContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                IconButton(onClick = { showPresetPicker = true }) {
+                    Icon(
+                        imageVector = HugeIcons.Settings02,
+                        contentDescription = "扩散生命周期预设",
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.assistant_page_local_tools_diffusion_mode_title),
@@ -83,6 +125,17 @@ fun LocalToolsContent(
                         text = stringResource(R.string.extension_tools_diffusion_mode_desc),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = when {
+                            selectedDiffusionPresetIds.isEmpty() -> "生命周期：手动管理"
+                            selectedPresets.isEmpty() -> "生命周期：原预设不可用，按手动管理"
+                            else -> "生命周期：" + selectedPresets.joinToString(" + ") { it.name } +
+                                " · ${presetIdleSummary(selectedPresets.first())}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
                     )
                 }
                 Switch(
@@ -156,7 +209,178 @@ fun LocalToolsContent(
                 Text(stringResource(option.titleRes()))
             }
         }
+        }
     }
+
+    if (showPresetPicker) {
+        DiffusionPresetPickerSheet(
+            presets = diffusionPresets,
+            selectedPresetIds = selectedDiffusionPresetIds,
+            onToggle = onToggleDiffusionPreset,
+            onClear = onClearDiffusionPresets,
+            onManage = {
+                showPresetPicker = false
+                onManageDiffusionPresets()
+            },
+            onDismiss = { showPresetPicker = false },
+        )
+    }
+}
+
+@Composable
+private fun DiffusionPresetPickerSheet(
+    presets: List<DiffusionLifecyclePreset>,
+    selectedPresetIds: List<Uuid>,
+    onToggle: (Uuid) -> Unit,
+    onClear: () -> Unit,
+    onManage: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val availablePresets = presets.filter { it.enabled }
+    val manualRowColors = ListItemDefaults.colors(
+        containerColor = animatedPresetRowColor(selectedPresetIds.isEmpty()),
+    )
+    val presetRowColors = availablePresets.associate { preset ->
+        preset.id to ListItemDefaults.colors(
+            containerColor = animatedPresetRowColor(selectedPresetIds.contains(preset.id)),
+        )
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(HugeIcons.Settings02, contentDescription = null)
+                Text(
+                    "扩散生命周期",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            Text(
+                text = "只对当前会话生效；不会自动挂载工具，也不会打开扩散开关。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            CardGroup {
+                val manualSelected = selectedPresetIds.isEmpty()
+                item(
+                    onClick = onClear,
+                    colors = manualRowColors,
+                    leadingContent = {
+                        CardGroupIcon(
+                            icon = HugeIcons.Cancel01,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    headlineContent = { Text("手动管理") },
+                    supportingContent = { Text("不使用生命周期规则") },
+                    trailingContent = {
+                        AnimatedVisibility(
+                            visible = manualSelected,
+                            enter = scaleIn(MaterialTheme.motionScheme.defaultSpatialSpec()),
+                            exit = scaleOut(MaterialTheme.motionScheme.fastSpatialSpec()),
+                        ) {
+                            Icon(HugeIcons.Check, contentDescription = "当前选择")
+                        }
+                    },
+                )
+                if (selectedPresetIds.any { id -> availablePresets.none { it.id == id } }) {
+                    item(
+                        leadingContent = {
+                            CardGroupIcon(
+                                icon = HugeIcons.Cancel01,
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        },
+                        headlineContent = { Text("原预设不可用") },
+                        supportingContent = { Text("预设已删除或未同步；当前按手动管理处理") },
+                        trailingContent = { Text("当前") },
+                    )
+                }
+                availablePresets.forEach { preset ->
+                    val selected = selectedPresetIds.contains(preset.id)
+                    val position = selectedPresetIds.indexOf(preset.id)
+                    item(
+                        onClick = { onToggle(preset.id) },
+                        colors = presetRowColors[preset.id] ?: manualRowColors,
+                        leadingContent = {
+                            CardGroupIcon(
+                                icon = HugeIcons.AiMagic,
+                                containerColor = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        },
+                        headlineContent = { Text(preset.name.ifBlank { "未命名预设" }) },
+                        supportingContent = {
+                            Text(
+                                text = "${presetSummary(preset)} · ${presetIdleSummary(preset)}",
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        },
+                        trailingContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (position >= 0) {
+                                    Text(
+                                        text = presetPositionLabel(position + 1),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                AnimatedVisibility(
+                                    visible = selected,
+                                    enter = scaleIn(MaterialTheme.motionScheme.defaultSpatialSpec()),
+                                    exit = scaleOut(MaterialTheme.motionScheme.fastSpatialSpec()),
+                                ) {
+                                    Icon(HugeIcons.Check, contentDescription = "当前选择")
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            TextButton(onClick = onManage, modifier = Modifier.fillMaxWidth()) {
+                Text("管理生命周期预设")
+            }
+        }
+    }
+}
+
+private fun presetPositionLabel(index: Int): String {
+    val circled = listOf("①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩",
+        "⑪", "⑫", "⑬", "⑭", "⑮", "⑯", "⑰", "⑱", "⑲", "⑳")
+    return circled.getOrNull(index - 1) ?: index.toString()
+}
+
+@Composable
+private fun animatedPresetRowColor(selected: Boolean): Color {
+    val color by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            CustomColors.listItemColors.containerColor
+        },
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "presetRowColor",
+    )
+    return color
 }
 
 @StringRes

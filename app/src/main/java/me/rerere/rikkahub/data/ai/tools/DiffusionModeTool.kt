@@ -13,6 +13,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.utils.JsonInstantPretty
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
 
 const val DIFFUSION_MODE_TOOL_NAME = "diffusion_mode"
 
@@ -24,6 +25,7 @@ data class DiffusionEntry(
     val description: String,
     val kind: String,
     val server: String? = null,
+    val ref: DiffusionEntryRef = DiffusionEntryRef(kind = kind, key = name, displayName = name),
 )
 
 /**
@@ -37,6 +39,8 @@ interface DiffusionToolController {
     fun mountedNames(): Set<String>
     suspend fun mount(name: String): Boolean
     suspend fun unmount(name: String): Boolean
+    fun takeLastAutoUnmounts(): List<DiffusionEntryRef> = emptyList()
+    fun lastAutoUnmountSummary(): String? = null
 }
 
 fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
@@ -46,7 +50,8 @@ fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
         Use `list` to inspect hidden entries, `mount` to make one available, and `unmount` to hide it again.
         A mounted tool is added to your normal tool list from the next model step, including its schema and system prompt.
         Call the mounted tool directly; never try to execute it through this tool.
-        Mounted state belongs to the current conversation and stays until unmounted.
+        Mounted state belongs to the current conversation. It stays until explicitly unmounted,
+        or until the user-selected lifecycle preset automatically removes it (idle/model-change/another-tool-mounted rules).
     """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
@@ -91,12 +96,16 @@ fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
                 val name = params.string("name") ?: error("name is required for action=mount")
                 val mounted = controller.mount(name)
                 if (!mounted) error("Hidden entry not found: $name")
+                val autoUnmounted = controller.takeLastAutoUnmounts()
                 listOf(
                     UIMessagePart.Text(
                         buildJsonObject {
                             put("ok", true)
                             put("mounted", true)
                             put("name", name)
+                            put("auto_unmounted", buildJsonArray {
+                                autoUnmounted.forEach { add(it.displayName.ifBlank { it.key }) }
+                            })
                             put("message", "The tool is now in your normal tool list and can be called directly from the next step.")
                         }.toString()
                     )
@@ -163,6 +172,7 @@ private fun listEntries(
         .toList()
 
     val payload = buildJsonObject {
+        controller.lastAutoUnmountSummary()?.let { put("last_auto_unmount", it) }
         put("mounted", buildJsonArray {
             mounted.sorted().forEach { add(it) }
         })

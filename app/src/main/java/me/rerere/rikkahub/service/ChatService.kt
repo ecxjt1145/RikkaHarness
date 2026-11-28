@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.ai.agent.AgentEvent
 import me.rerere.ai.agent.AgentFinishReason
 import me.rerere.ai.agent.RetryAttempt
@@ -49,6 +51,10 @@ import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
+import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecycleEngine
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionRuntimeSnapshot
+import me.rerere.rikkahub.data.ai.tools.diffusion.incrementDiffusionUserTurn
 import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -57,10 +63,13 @@ import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.ConversationConfig
+import me.rerere.rikkahub.data.model.toConversationConfig
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
 import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.editMessage
+import me.rerere.rikkahub.data.model.effectiveDiffusionPresetIds
 import me.rerere.rikkahub.data.model.fillModelSnapshots
 import me.rerere.rikkahub.data.model.fork
 import me.rerere.rikkahub.data.model.getAssistantOf
@@ -81,12 +90,21 @@ import me.rerere.rikkahub.data.model.withoutConversationFields
 import me.rerere.rikkahub.data.model.withoutUnresumableToolCalls
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
+import me.rerere.rikkahub.data.anonymous.AnonymousTask
+import me.rerere.rikkahub.data.anonymous.AnonymousTaskStore
+import me.rerere.rikkahub.data.anonymous.AnonymousResolvedConfig
+import me.rerere.rikkahub.data.anonymous.TaskStatus
+import me.rerere.rikkahub.data.sessionpool.AutoReturnDecision
 import me.rerere.rikkahub.data.sessionpool.AutoReturnMode
+import me.rerere.rikkahub.data.sessionpool.AutoReturnPolicy
 import me.rerere.rikkahub.data.sessionpool.ReturnToSender
 import me.rerere.rikkahub.data.sessionpool.SessionPoolMessage
 import me.rerere.rikkahub.data.sessionpool.SessionPoolStore
 import me.rerere.rikkahub.data.sessionpool.memberOf
-import me.rerere.rikkahub.data.sessionpool.shouldReturnToSender
+import me.rerere.rikkahub.data.datastore.SilentNotifyBehavior
+import me.rerere.rikkahub.data.datastore.effectiveAutoReturnPolicy
+import me.rerere.rikkahub.data.datastore.effectiveSilentNotifyBehavior
+import me.rerere.rikkahub.data.sessionpool.resolveAutoReturn
 import me.rerere.rikkahub.data.sessionpool.sessionPoolOf
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
@@ -129,7 +147,11 @@ class ChatService(
     private val folderRepository: FolderRepository,
     private val backgroundShellManager: BackgroundShellManager,
     private val sessionPoolStore: SessionPoolStore,
+    private val anonymousTaskStore: AnonymousTaskStore,
+    private val chatToolFactory: ChatToolFactory,
 ) {
+    /** 每个会话最近一次插入「静默通知卡」的时间，同一分钟最多插一张，防刷屏 */
+    private val sessionPoolNoticeThrottle = mutableMapOf<Uuid, Long>()
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
     private class ReplyTarget(val history: List<UIMessage>, val nodeId: Uuid) {
         /** 接着已有的助手消息写时是它的 id，新开回复时为空 */
@@ -247,12 +269,19 @@ class ChatService(
             session.inbox.failReplyWaiters(context.getString(R.string.chat_page_voice_tool_approval))
         }
         appScope.launch {
+            // 匿名子代理任务先于会话池回传处理，避免池策略影响子代理结果
+            if (cause == null) {
+                runCatching { tryFinishAnonymousTask(session) }
+            } else {
+                runCatching { tryFailAnonymousTask(session, cause) }
+            }
             // 先压缩再处理收件箱：压缩任务结束时会再回到这里
             if (cause == null && launchAutoCompressIfNeeded(session) != null) return@launch
             if (cause == null) {
                 tryAutoReturn(session)
             } else {
                 session.lastFinishReason = null
+                tryReportError(session, cause)
             }
             dispatchInbox(session.id)
         }
@@ -269,16 +298,15 @@ class ChatService(
         if (reason != AgentFinishReason.Completed) return
 
         val pending = sessionPoolStore.pendingReplyFor(session.id) ?: return
+        // 先把等待标记清掉：无论发不发回传、失败与否，都不能让这条 pending 挂在下一轮
+        sessionPoolStore.setAwaitingReply(setOf(pending.id), false)
         val settings = settingsStore.awaitLoaded()
         val pool = settings.sessionPools.firstOrNull { it.id == pending.poolId } ?: run {
             sessionPoolStore.markFailed(pending.id, "pool_deleted")
             return
         }
-        // 池可能已关闭自动回传，或消息被显式关闭
-        if (!shouldReturnToSender(pool.autoReturnEnabled, pending)) {
-            sessionPoolStore.setAwaitingReply(setOf(pending.id), false)
-            return
-        }
+        val decision = resolveAutoReturn(pool, pending)
+        if (decision == AutoReturnDecision.None) return
         // 目标会话必须仍在该池中且未离开
         val sender = pool.members.firstOrNull {
             it.conversationId == pending.fromConversationId && it.active
@@ -302,7 +330,9 @@ class ChatService(
             settingsStore.update { latest ->
                 latest.copy(
                     sessionPools = latest.sessionPools.map { p ->
-                        if (p.id == pool.id) p.copy(autoReturnEnabled = false) else p
+                        if (p.id == pool.id) {
+                            p.copy(autoReturnEnabled = false, autoReturnPolicy = AutoReturnPolicy.OFF)
+                        } else p
                     }
                 )
             }
@@ -311,16 +341,11 @@ class ChatService(
             return
         }
 
-        // 回传投递方式：消息级覆盖 > 池级默认 > 跟随原消息 mode
-        val poolDefaultMode = pool.autoReturnMode
-        val replyMode = when (pending.autoReturnMode) {
-            AutoReturnMode.ACTIVE -> "active"
-            AutoReturnMode.PASSIVE -> "passive"
-            AutoReturnMode.INHERIT -> when (poolDefaultMode) {
-                AutoReturnMode.ACTIVE -> "active"
-                AutoReturnMode.PASSIVE -> "passive"
-                AutoReturnMode.INHERIT -> pending.mode
-            }
+        // 回传方式只由池级策略决定，消息级参数不再参与
+        val replyMode = when (decision) {
+            AutoReturnDecision.Active -> "active"
+            AutoReturnDecision.Passive -> "passive"
+            AutoReturnDecision.None -> return
         }
 
         val reply = SessionPoolMessage(
@@ -344,19 +369,109 @@ class ChatService(
         sessionPoolStore.append(reply)
         sessionPoolStore.markReplied(pending.id)
 
-        if (reply.mode == "active") {
-            val posted = runCatching {
+        when (reply.mode) {
+            "active" -> {
+                val posted = runCatching {
+                    postSessionPoolNotice(
+                        conversationId = reply.toConversationId,
+                        key = "session_pool_auto:${reply.id}",
+                        notice = UIMessagePart.Notice(
+                            title = "Session pool · Auto return · ${reply.fromTag}",
+                            text = "Auto return from session '${reply.fromTag}' in pool '${pool.name}':\n\n$content",
+                        ),
+                    )
+                }.getOrDefault(false)
+                if (!posted) {
+                    Log.w(TAG, "auto-return notice queue full, reply kept passive message=${reply.id}")
+                }
+            }
+
+            "passive" -> when (pool.effectiveSilentNotifyBehavior()) {
+                SilentNotifyBehavior.SILENT -> Unit // 真·静默，发起方需自己 query/receive
+
+                SilentNotifyBehavior.NOTICE -> {
+                    runCatching {
+                        insertSessionPoolNotice(
+                            conversationId = reply.toConversationId,
+                            notice = UIMessagePart.Notice(
+                                title = "Session pool · 静默回传 · ${reply.fromTag}",
+                                text = "${reply.content.take(200)}\n（完整内容请调用 session_pool_receive）",
+                            ),
+                        )
+                    }.onFailure { Log.w(TAG, "insert silent-return notice failed", it) }
+                }
+
+                SilentNotifyBehavior.ACTIVE -> {
+                    runCatching {
+                        postSessionPoolNotice(
+                            conversationId = reply.toConversationId,
+                            key = "session_pool_auto:${reply.id}",
+                            notice = UIMessagePart.Notice(
+                                title = "Session pool · 静默回传 · ${reply.fromTag}",
+                                text = "来自会话 '${reply.fromTag}' 的静默回传：\n\n${reply.content}",
+                            ),
+                        )
+                    }.onFailure { Log.w(TAG, "post silent-return notice failed", it) }
+                }
+            }
+        }
+    }
+
+    /**
+     * 接收端 turn 失败时，把错误作为一条特殊消息回传给等待中的发起端。
+     * 独立于 autoReturn；受每小时熔断限制，且绝不二次回传。
+     */
+    private suspend fun tryReportError(session: ConversationSession, cause: Throwable) {
+        if (cause is CancellationException) return
+        val pending = sessionPoolStore.pendingReplyFor(session.id) ?: return
+        sessionPoolStore.setAwaitingReply(setOf(pending.id), false)
+        val settings = settingsStore.awaitLoaded()
+        val pool = settings.sessionPools.firstOrNull { it.id == pending.poolId } ?: run {
+            sessionPoolStore.markFailed(pending.id, "pool_deleted")
+            return
+        }
+        val me = pool.memberOf(session.id) ?: run {
+            sessionPoolStore.markFailed(pending.id, "receiver_left_pool")
+            return
+        }
+        val reason = cause.message?.take(300)?.takeIf { it.isNotBlank() }
+            ?: cause::class.simpleName
+            ?: "Unknown error"
+        val errorMode = when (pool.effectiveAutoReturnPolicy()) {
+            AutoReturnPolicy.FORCED_ACTIVE -> "active"
+            else -> "passive" // OFF / FORCED_PASSIVE 都静默送达，不拉起对方
+        }
+        if (!sessionPoolStore.tryRecordAutoReturn(pool.id)) {
+            sessionPoolStore.markFailed(pending.id, "error_report_hourly_limit")
+            return
+        }
+        // 先标记失败，避免 pendingReplyFor 再次选中这条
+        sessionPoolStore.markFailed(pending.id, reason)
+        val errorMessage = SessionPoolMessage(
+            poolId = pool.id,
+            fromConversationId = session.id,
+            fromTag = me.tag,
+            toConversationId = pending.fromConversationId,
+            toTag = pending.fromTag,
+            content = "【处理失败】$reason",
+            mode = errorMode,
+            returnToSender = ReturnToSender.OFF,
+            isErrorReport = true,
+            hopCount = pending.hopCount + 1,
+            replyToMessageId = pending.id,
+        )
+        if (errorMessage.hopCount > 1) return
+        sessionPoolStore.append(errorMessage)
+        if (errorMessage.mode == "active") {
+            runCatching {
                 postSessionPoolNotice(
-                    conversationId = reply.toConversationId,
-                    key = "session_pool_auto:${reply.id}",
+                    conversationId = errorMessage.toConversationId,
+                    key = "session_pool_error:${errorMessage.id}",
                     notice = UIMessagePart.Notice(
-                        title = "Session pool · Auto return · ${reply.fromTag}",
-                        text = "Auto return from session '${reply.fromTag}' in pool '${pool.name}':\n\n$content",
+                        title = "Session pool · Error · ${errorMessage.fromTag}",
+                        text = "会话池「${pool.name}」处理失败：\n\n$reason",
                     ),
                 )
-            }.getOrDefault(false)
-            if (!posted) {
-                Log.w(TAG, "auto-return notice queue full, reply kept passive message=${reply.id}")
             }
         }
     }
@@ -479,6 +594,134 @@ class ChatService(
         ).updateCurrentMessages(assistant.presetMessages)
     }
 
+    /**
+     * 创建匿名子会话：基线取宿主所属助手，但模型、工具、提示词和生成参数
+     * 全部使用已解析的宿主级快照，不写主题/文件夹。
+     */
+    suspend fun newAnonymousConversation(
+        host: Conversation,
+        title: String,
+        resolved: AnonymousResolvedConfig,
+    ): Conversation {
+        val settings = settingsStore.awaitLoaded()
+        val base = settings.assistants.firstOrNull { it.id == host.assistantId }
+            ?: throw IllegalStateException("Host assistant not found")
+        val child = Conversation.ofId(
+            id = Uuid.random(),
+            assistantId = base.id,
+            newConversation = true,
+        ).copy(
+            title = title,
+            parentId = host.id,
+            isAnonymous = true,
+            config = base.toConversationConfig().copy(
+                chatModelId = resolved.modelId,
+                reasoningLevel = resolved.reasoningLevel,
+                enableWebSearch = resolved.enableWebSearch,
+                mcpServers = resolved.mcpServers,
+                hiddenMcpServers = emptySet(),
+                mcpToolExposure = resolved.mcpToolExposure,
+                localTools = resolved.localTools,
+                hiddenLocalTools = emptyList(),
+                enabledSkills = resolved.skills,
+                hiddenSkills = emptySet(),
+                systemPromptOverride = resolved.systemPrompt,
+                temperatureOverride = resolved.temperature,
+                topPOverride = resolved.topP,
+                streamOutputOverride = resolved.streamOutput,
+                contextMessageLimitOverride = resolved.contextMessageLimit,
+                customModeEnabled = true,
+            ),
+        ).updateCurrentMessages(base.presetMessages)
+        conversationRepo.insertConversation(child)
+        return child
+    }
+
+    /** 匿名子代理任务完成：只取本任务起始节点之后的 assistant 文本，并回报宿主一次。 */
+    private suspend fun tryFinishAnonymousTask(session: ConversationSession) {
+        val task = anonymousTaskStore.runningForChild(session.id) ?: return
+        if (session.lastFinishReason != AgentFinishReason.Completed) return
+        val content = pickAnonymousResult(session.state.value, task.startNodeId) ?: return
+        anonymousTaskStore.update(task.id) {
+            it.copy(status = TaskStatus.DONE, result = content, finishedAt = System.currentTimeMillis())
+        }
+        reportAnonymousTask(task.copy(status = TaskStatus.DONE, result = content))
+    }
+
+    /** 匿名子代理失败/取消：记录状态并回报宿主。 */
+    private suspend fun tryFailAnonymousTask(session: ConversationSession, cause: Throwable) {
+        val task = anonymousTaskStore.runningForChild(session.id) ?: return
+        val status = if (cause is CancellationException) TaskStatus.CANCELLED else TaskStatus.FAILED
+        val error = cause.message?.take(300)?.takeIf { it.isNotBlank() } ?: cause::class.simpleName
+        anonymousTaskStore.update(task.id) {
+            it.copy(status = status, error = error, finishedAt = System.currentTimeMillis())
+        }
+        reportAnonymousTask(task.copy(status = status, error = error))
+    }
+
+    private fun pickAnonymousResult(conversation: Conversation, startNodeId: Uuid?): String? {
+        val nodes = conversation.messageNodes
+        val startIndex = startNodeId?.let { id -> nodes.indexOfFirst { it.id == id } } ?: -1
+        // 预设消息为空时创建任务拿不到 startNodeId；此时从最后一条 USER 消息之后取，
+        // 避免把预设消息或 prompt 自己带进结果。
+        val effectiveStart = if (startIndex >= 0) {
+            startIndex
+        } else {
+            nodes.indexOfLast { it.role == MessageRole.USER }
+        }
+        val slice = if (effectiveStart >= 0) nodes.drop(effectiveStart + 1) else nodes
+        fun textOf(node: me.rerere.rikkahub.data.model.MessageNode): String =
+            node.messages.getOrNull(node.selectIndex)?.parts
+                ?.filterIsInstance<UIMessagePart.Text>()
+                ?.joinToString("\n") { it.text }
+                ?.trim()
+                .orEmpty()
+        return slice.asReversed()
+            .mapNotNull { node ->
+                node.messages.getOrNull(node.selectIndex)
+                    ?.takeIf { it.role == MessageRole.ASSISTANT }
+                    ?.let { textOf(node).takeIf { text -> text.isNotBlank() } }
+            }
+            .firstOrNull()
+    }
+
+    private suspend fun reportAnonymousTask(task: AnonymousTask) {
+        val result = task.result?.take(400)?.takeIf { it.isNotBlank() }
+            ?: task.error?.take(300)?.takeIf { it.isNotBlank() }
+            ?: return
+        val title = if (task.status == TaskStatus.DONE) {
+            "Anonymous subagent · ${task.title} · 完成"
+        } else {
+            "Anonymous subagent · ${task.title} · 失败"
+        }
+        runCatching {
+            insertSessionPoolNotice(
+                conversationId = task.hostConversationId,
+                notice = UIMessagePart.Notice(
+                    title = title,
+                    text = "$result\n\n完整内容可在匿名会话列表查看。",
+                ),
+            )
+        }.onFailure { Log.w(TAG, "report anonymous task failed", it) }
+        anonymousTaskStore.update(task.id) { it.copy(reported = true) }
+    }
+
+    /** 匿名子会话的自定义模式配置；走会话 session，避免生成中内存状态和数据库互相覆盖。 */
+    suspend fun updateAnonymousConfig(
+        conversationId: Uuid,
+        update: (ConversationConfig) -> ConversationConfig,
+    ) {
+        withLoadedSession(conversationId) { session ->
+            session.updateMetadata(
+                transform = { conversation ->
+                    val config = conversation.config ?: return@updateMetadata conversation
+                    conversation.copy(config = update(config))
+                },
+                persist = conversationRepo::updateConversationConfig,
+            )
+        }
+    }
+
     // 引入会话配置之前创建的会话没有固定配置，加载时按助手当前的值补上，之后不再随助手变化。
     private suspend fun loadConversation(conversationId: Uuid): Conversation? {
         val conversation = conversationRepo.getConversationById(conversationId) ?: return null
@@ -581,6 +824,38 @@ class ChatService(
         }
     }
 
+    /**
+     * 发送一条消息并等待它作为 USER 节点落进会话状态，返回该节点 id。
+     *
+     * 匿名子代理需要在任务记录里标记 prompt 的起始节点，但 [sendMessage] 是异步的；
+     * 这里只等用户消息节点出现，不等待整轮生成，因此不会把异步子代理变成同步调用。
+     */
+    suspend fun sendMessageAndAwaitUserNode(
+        conversationId: Uuid,
+        content: List<UIMessagePart>,
+        answer: Boolean = true,
+    ): Uuid? {
+        val session = sessionManager.getOrCreate(conversationId)
+        session.initialize(
+            load = { loadConversation(conversationId) },
+            create = { throw NotFoundException("Conversation not found") },
+        )
+        val baseline = session.state.value.messageNodes.size
+        sendMessage(conversationId, content, answer)
+        var nodeId: Uuid? = null
+        withTimeoutOrNull(5_000) {
+            while (nodeId == null) {
+                val node = session.state.value.messageNodes.getOrNull(baseline)
+                if (node?.role == MessageRole.USER) {
+                    nodeId = node.id
+                } else {
+                    delay(20)
+                }
+            }
+        }
+        return nodeId
+    }
+
     /** Enqueue immediately; the result belongs to this item even after edits or later turns. */
     fun enqueueVoiceMessage(conversationId: Uuid, text: String): Deferred<String?> {
         val session = sessionManager.getOrCreate(conversationId)
@@ -607,6 +882,35 @@ class ChatService(
     fun postNotice(conversationId: Uuid, key: String, notice: UIMessagePart.Notice) {
         sessionManager.getOrCreate(conversationId).inbox.post(key, notice)
         dispatchInbox(conversationId)
+    }
+
+    /**
+     * 把会话池通知作为一条真正的 USER 消息落库，不触发模型生成（NOTICE 档）。
+     * 只对已存在的会话生效，避免在会话列表里造出空会话；同一分钟最多插一张。
+     */
+    suspend fun insertSessionPoolNotice(
+        conversationId: Uuid,
+        notice: UIMessagePart.Notice,
+        throttleMs: Long = 60_000L,
+    ): Boolean {
+        val now = System.currentTimeMillis()
+        synchronized(sessionPoolNoticeThrottle) {
+            val last = sessionPoolNoticeThrottle[conversationId] ?: 0L
+            if (now - last < throttleMs) return false
+            sessionPoolNoticeThrottle[conversationId] = now
+        }
+        val session = sessionManager.getOrCreate(conversationId)
+        try {
+            session.initialize(
+                load = { loadConversation(conversationId) },
+                create = { throw NotFoundException("Conversation not found") },
+            )
+        } catch (e: NotFoundException) {
+            return false
+        }
+        session.update { it.copy(messageNodes = it.messageNodes + listOf(notice).toNoticeNode()) }
+        session.flush()
+        return true
     }
 
     /**
@@ -653,7 +957,8 @@ class ChatService(
                 ensureInitialized(session)
                 finishInterruptedPendingTools(session)
 
-                val assistant = settingsStore.awaitLoaded().getStoredAssistantOf(session.state.value)
+                val settings = settingsStore.awaitLoaded()
+                val assistant = settings.getStoredAssistantOf(session.state.value)
                 val processedContent = queued.parts.replaceUserRegexes(assistant)
 
                 // 添加消息到列表
@@ -661,9 +966,10 @@ class ChatService(
                 // 等待中的通知存成用户消息之前的节点：写进回复的话，重新生成时就丢了。
                 // 不回复时留在收件箱，这一轮结束后单独开一轮
                 val notices = if (queued.answer) session.inbox.takeNotices() else emptyList()
-                session.update {
-                    it.copy(
-                        messageNodes = it.messageNodes +
+                session.update { latest ->
+                    val withTurn = if (latest.isAnonymous) latest else latest.incrementDiffusionUserTurn(settings)
+                    withTurn.copy(
+                        messageNodes = withTurn.messageNodes +
                             listOfNotNull(notices.takeIf { n -> n.isNotEmpty() }?.toNoticeNode()) +
                             UIMessage(
                                 role = MessageRole.USER,
@@ -760,6 +1066,15 @@ class ChatService(
                     ensureInitialized(session)
                     val node = session.state.value.getMessageNodeByMessageId(messageId)
                         ?: return@launchGenerationJob
+                    val settings = settingsStore.awaitLoaded()
+                    session.tryUpdate { conversation ->
+                        if (conversation.isAnonymous) {
+                            null
+                        } else {
+                            conversation.incrementDiffusionUserTurn(settings)
+                        }
+                    }
+                    session.flush()
 
                     if (node.role == MessageRole.USER) {
                         session.tryUpdate { conversation ->
@@ -871,15 +1186,15 @@ class ChatService(
             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
-            val turn = requestFactory.createContext(settings, conversation) { mountedTools ->
-                // 扩散工具挂载/解挂时立刻写回会话配置；当前 AgentLoop 的工具列表
-                // 由 ChatToolSession 的内存状态驱动，不依赖这次落库。
-                session.update { latest ->
-                    val config = latest.config ?: return@update latest
-                    latest.copy(config = config.copy(mountedDiffusionTools = mountedTools))
-                }
-                session.checkpointIfNeeded()
-            }
+            val turn = requestFactory.createContext(
+                settings = settings,
+                conversation = conversation,
+                onMountedToolsChanged = {
+                    // 生命周期快照会同时更新 mountedDiffusionTools；这里保留空回调，
+                    // 避免挂载时重复写两次会话配置。
+                },
+                onDiffusionStateChanged = { snapshot -> applyDiffusionSnapshot(session, snapshot) },
+            )
             senderName = if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {
@@ -1283,7 +1598,11 @@ class ChatService(
         }) { context.getString(R.string.chat_page_compress_handle_pending_tools) }
 
         // 必须和对话用同一个模型、同一套请求组装，才能命中提示词缓存
-        val turn = requestFactory.createContext(settingsStore.awaitLoaded(), conversation)
+        val turn = requestFactory.createContext(
+            settings = settingsStore.awaitLoaded(),
+            conversation = conversation,
+            onDiffusionStateChanged = { snapshot -> applyDiffusionSnapshot(session, snapshot) },
+        )
         val summary = requestFactory.generateCompressionSummary(
             turn = turn,
             messages = conversation.currentMessages.take(endIndex),
@@ -1349,20 +1668,97 @@ class ChatService(
                 transform = { conversation ->
                     val bound = conversation.bindConfig(settings)
                     val config = bound.config ?: return@updateMetadata bound
-                    val nextMounted = if (mounted) {
-                        config.mountedDiffusionTools + toolName
-                    } else {
-                        config.mountedDiffusionTools - toolName
+                    val presets = config.effectiveDiffusionPresetIds().mapNotNull { id ->
+                        settings.diffusionLifecyclePresets.firstOrNull { it.id == id && it.enabled }
                     }
-                    if (nextMounted == config.mountedDiffusionTools) {
+                    val entries = chatToolFactory.diffusionEntries(
+                        settings = settings,
+                        assistant = settings.getAssistantOf(bound),
+                        conversationId = bound.id,
+                        isAnonymous = bound.isAnonymous,
+                    )
+                    val modelId = settings.getChatModelOf(bound)?.id
+                    val snapshot = if (mounted) {
+                        DiffusionLifecycleEngine.mount(
+                            presets = presets,
+                            mountedNames = config.mountedDiffusionTools,
+                            mountStates = config.diffusionMountStates,
+                            entries = entries,
+                            targetName = toolName,
+                            now = System.currentTimeMillis(),
+                            currentModelId = modelId,
+                            currentTurn = config.diffusionUserTurnCount,
+                        ).snapshot
+                    } else {
+                        DiffusionLifecycleEngine.unmount(
+                            mountedNames = config.mountedDiffusionTools,
+                            mountStates = config.diffusionMountStates,
+                            entries = entries,
+                            targetName = toolName,
+                        )
+                    }
+                    if (snapshot.mountedNames == config.mountedDiffusionTools &&
+                        snapshot.mountStates == config.diffusionMountStates
+                    ) {
                         bound
                     } else {
-                        bound.copy(config = config.copy(mountedDiffusionTools = nextMounted))
+                        bound.copy(
+                            config = config.copy(
+                                mountedDiffusionTools = snapshot.mountedNames,
+                                diffusionMountStates = snapshot.mountStates,
+                                diffusionLastAutoUnmount = snapshot.lastAutoUnmount
+                                    ?: config.diffusionLastAutoUnmount,
+                            )
+                        )
                     }
                 },
                 persist = conversationRepo::updateConversationConfig,
             )
         }
+    }
+
+    /** 只记录当前会话选择的扩散生命周期预设；不自动挂载、不改变扩散开关。 */
+    suspend fun setDiffusionPresets(conversationId: Uuid, presetIds: List<Uuid>) {
+        withLoadedSession(conversationId) { session ->
+            val settings = settingsStore.awaitLoaded()
+            session.updateMetadata(
+                transform = { conversation ->
+                    val bound = conversation.bindConfig(settings)
+                    val config = bound.config ?: return@updateMetadata bound
+                    if (config.effectiveDiffusionPresetIds() == presetIds) {
+                        bound
+                    } else {
+                        bound.copy(
+                            config = config.copy(
+                                diffusionPresetIds = presetIds,
+                                diffusionPresetId = null,
+                            )
+                        )
+                    }
+                },
+                persist = conversationRepo::updateConversationConfig,
+            )
+        }
+    }
+
+    private suspend fun applyDiffusionSnapshot(
+        session: ConversationSession,
+        snapshot: DiffusionRuntimeSnapshot,
+    ) {
+        // 扩散工具挂载/解挂/实际调用时写回会话配置；当前 AgentLoop 的工具列表
+        // 由 ChatToolSession 的内存状态驱动，不依赖这次落库。
+        session.update { latest ->
+            val config = latest.config ?: return@update latest
+            latest.copy(
+                config = config.copy(
+                    mountedDiffusionTools = snapshot.mountedNames,
+                    diffusionMountStates = snapshot.mountStates,
+                    diffusionLastAutoUnmount = snapshot.lastAutoUnmount
+                        ?: config.diffusionLastAutoUnmount,
+                )
+            )
+        }
+        session.checkpointIfNeeded()
     }
 
     /**

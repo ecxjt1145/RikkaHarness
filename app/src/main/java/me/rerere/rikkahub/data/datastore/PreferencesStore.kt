@@ -102,6 +102,7 @@ class SettingsStore internal constructor(
 
         // UI设置
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val ANONYMOUS_SUBAGENT_ENABLED = booleanPreferencesKey("anonymous_subagent_enabled")
         val THEME_ID = stringPreferencesKey("theme_id")
         val CUSTOM_THEMES = stringPreferencesKey("custom_themes")
         val DISPLAY_SETTING = stringPreferencesKey("display_setting")
@@ -179,6 +180,12 @@ class SettingsStore internal constructor(
         val MODE_INJECTIONS = stringPreferencesKey("mode_injections")
         val LOREBOOKS = stringPreferencesKey("lorebooks")
         val QUICK_MESSAGES = stringPreferencesKey("quick_messages")
+
+        // 会话池
+        val SESSION_POOLS = stringPreferencesKey("session_pools")
+        val ANONYMOUS_HOST_CONFIGS = stringPreferencesKey("anonymous_host_configs")
+        val DIFFUSION_LIFECYCLE_PRESETS = stringPreferencesKey("diffusion_lifecycle_presets")
+        val ENABLED_FILE_WHITELIST_PRESETS = stringPreferencesKey("enabled_file_whitelist_presets")
 
         // 备份提醒
         val BACKUP_REMINDER_CONFIG = stringPreferencesKey("backup_reminder_config")

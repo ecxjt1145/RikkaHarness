@@ -13,6 +13,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.datastore.SessionPoolConfig
 import me.rerere.rikkahub.data.datastore.SessionPoolMember
+import me.rerere.rikkahub.data.datastore.effectiveAutoReturnPolicy
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.files.FileFolders
 import java.io.File
@@ -31,7 +32,20 @@ enum class ReturnToSender {
     OFF,
 }
 
-/** 自动回传的投递方式：跟随原消息 / 活跃注入 / 静默存储 */
+/** 池级自动回传策略：关闭 / 强制静默 / 强制活跃 */
+@Serializable
+enum class AutoReturnPolicy {
+    @SerialName("off")
+    OFF,
+
+    @SerialName("forced_passive")
+    FORCED_PASSIVE,
+
+    @SerialName("forced_active")
+    FORCED_ACTIVE,
+}
+
+/** 自动回传的投递方式：跟随原消息 / 活跃注入 / 静默存储（旧字段，仅兼容） */
 @Serializable
 enum class AutoReturnMode {
     @SerialName("inherit")
@@ -58,6 +72,8 @@ data class SessionPoolMessage(
     val createdAt: Long = System.currentTimeMillis(),
     /** 哪些会话已经通过 session_pool_receive 展开过这条消息 */
     val readBy: Set<Uuid> = emptySet(),
+    /** 哪些会话已经被静默消息通知提示过（与 readBy 分离，避免重复提示） */
+    val notifiedBy: Set<Uuid> = emptySet(),
     // ===== 自动回传字段（全部默认值，兼容旧数据） =====
     val returnToSender: ReturnToSender = ReturnToSender.DEFAULT,
     /** 自动回传投递方式；inherit 表示跟随发起消息的 mode */
@@ -75,6 +91,8 @@ data class SessionPoolMessage(
     /** 投递二次校验失败（目标已离开池等） */
     val failed: Boolean = false,
     val failedReason: String? = null,
+    /** 接收端处理失败后回传的错误回执（UI 用 title 前缀渲染成红色卡片） */
+    val isErrorReport: Boolean = false,
 )
 
 @Serializable
@@ -111,8 +129,43 @@ class SessionPoolStore(private val context: Context) {
     suspend fun markRead(ids: Set<Uuid>, conversationId: Uuid) = mutex.withLock {
         loadLocked()
         _messages.value = _messages.value.map { message ->
-            if (message.id in ids && conversationId !in message.readBy) {
-                message.copy(readBy = message.readBy + conversationId)
+            if (message.id in ids) {
+                message.copy(
+                    // 真读过之后，通知状态一并补齐，避免「读完又被提示一次」
+                    readBy = message.readBy + conversationId,
+                    notifiedBy = message.notifiedBy + conversationId,
+                )
+            } else {
+                message
+            }
+        }
+        persistLocked()
+    }
+
+    /**
+     * 本池、本会话未读且没有被静默通知提示过的消息（不含自己发的、投递失败的）。
+     * 必须带 poolId：messages.json 是全局共享的，只按 conversationId 过滤会把历史池的旧账翻出来。
+     */
+    suspend fun unreadFor(conversationId: Uuid, poolId: Uuid): List<SessionPoolMessage> = mutex.withLock {
+        loadLocked()
+        _messages.value
+            .filter {
+                it.poolId == poolId &&
+                    it.toConversationId == conversationId &&
+                    it.fromConversationId != conversationId &&
+                    conversationId !in it.readBy &&
+                    conversationId !in it.notifiedBy &&
+                    !it.failed
+            }
+            .sortedBy { it.createdAt }
+    }
+
+    /** 静默通知注入后标记，保证同一条消息只提示一次 */
+    suspend fun markNotified(ids: Set<Uuid>, conversationId: Uuid) = mutex.withLock {
+        loadLocked()
+        _messages.value = _messages.value.map { message ->
+            if (message.id in ids && conversationId !in message.notifiedBy) {
+                message.copy(notifiedBy = message.notifiedBy + conversationId)
             } else {
                 message
             }
@@ -277,6 +330,25 @@ class SessionPoolStore(private val context: Context) {
 /**
  * 三层决策：系统兜底（自动回传/跳数/回传来源）> 消息级覆盖 > 池级默认。
  */
+sealed interface AutoReturnDecision {
+    data object None : AutoReturnDecision
+    data object Passive : AutoReturnDecision
+    data object Active : AutoReturnDecision
+}
+
+/** 池级策略强制生效，忽略消息级 return_to_sender / autoReturnMode */
+fun resolveAutoReturn(pool: SessionPoolConfig, message: SessionPoolMessage): AutoReturnDecision {
+    if (message.isAutoReply || message.hopCount >= 1 || message.replyToMessageId != null) {
+        return AutoReturnDecision.None
+    }
+    return when (pool.effectiveAutoReturnPolicy()) {
+        AutoReturnPolicy.OFF -> AutoReturnDecision.None
+        AutoReturnPolicy.FORCED_PASSIVE -> AutoReturnDecision.Passive
+        AutoReturnPolicy.FORCED_ACTIVE -> AutoReturnDecision.Active
+    }
+}
+
+/** 旧判定，保留给旧数据/外部调用；主流程改用 [resolveAutoReturn] */
 fun shouldReturnToSender(poolEnabled: Boolean, message: SessionPoolMessage): Boolean {
     if (message.isAutoReply || message.hopCount >= 1 || message.replyToMessageId != null) return false
     return when (message.returnToSender) {

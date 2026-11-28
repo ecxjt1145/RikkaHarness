@@ -47,12 +47,14 @@ fun ChatMessageNotices(
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val notices = remember(message.parts) { message.parts.filterIsInstance<UIMessagePart.Notice>() }
+    // v1：错误回执用 title 前缀识别，避免动 UIMessagePart 的序列化
+    val isError = notices.any { it.title.startsWith("Session pool · Error") }
 
     Surface(
         onClick = { expanded = !expanded },
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -67,12 +69,12 @@ fun ChatMessageNotices(
                         imageVector = HugeIcons.Notification01,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
                         text = notice.title,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -88,7 +90,7 @@ fun ChatMessageNotices(
                         Text(
                             text = notice.text,
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Row(
