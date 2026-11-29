@@ -21,7 +21,6 @@ import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Tag
-import me.rerere.rikkahub.privilege.PrivilegeChannelType
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.search.SearchCommonOptions
@@ -145,7 +144,6 @@ private val SAMPLE = Settings(
     ocrModelId = id(5),
     ocrPrompt = "ocr",
     phoneUseBlockedApps = listOf("com.example.blocked"),
-    phoneUsePrivilegeChannel = PrivilegeChannelType.ROOT,
     enableAutoCompress = false,
     autoCompressThreshold = 0.9f,
     assistantId = id(20),
@@ -242,7 +240,6 @@ private val STORED_KEYS = setOf(
     "ocr_model",
     "ocr_prompt",
     "phone_use_blocked_apps",
-    "phone_use_privilege_channel",
     "enable_auto_compress",
     "auto_compress_threshold",
     "providers",

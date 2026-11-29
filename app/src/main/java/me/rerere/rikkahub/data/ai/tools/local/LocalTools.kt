@@ -12,7 +12,6 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.sessionpool.sessionPoolOf
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
-import me.rerere.rikkahub.privilege.PrivilegeChannelManager
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.tts.provider.TTSManager
 import kotlin.uuid.Uuid
@@ -26,7 +25,6 @@ class LocalTools(
     private val skillManager: SkillManager,
     private val phoneUseManager: PhoneUseManager,
     private val filesManager: FilesManager,
-    private val privilegeChannelManager: PrivilegeChannelManager,
     private val sessionPoolStore: me.rerere.rikkahub.data.sessionpool.SessionPoolStore,
 ) {
     val javascriptTool by lazy { buildJavascriptTool() }
@@ -52,8 +50,6 @@ class LocalTools(
             ownPackageName = context.packageName,
             manager = phoneUseManager,
             blockedApps = { settingsStore.settingsFlow.value.phoneUseBlockedApps.toSet() },
-            privilegeManager = privilegeChannelManager,
-            privilegeChannel = { settingsStore.settingsFlow.value.phoneUsePrivilegeChannel },
             isFloatingWindowOn = { isFloatingChatWindowOn(context, settingsStore.settingsFlow.value) },
             saveScreenshot = { bytes ->
                 filesManager.createChatFilesByByteArrays(
@@ -72,6 +68,7 @@ class LocalTools(
         conversationId: Uuid? = null,
         isAnonymous: Boolean = false,
         includeAnonymousTools: Boolean = true,
+        anonymousSubagentEnabled: Boolean = false,
     ): List<Tool> {
         val tools = mutableListOf<Tool>()
         if (options.contains(LocalToolOption.JavascriptEngine)) {
@@ -109,10 +106,8 @@ class LocalTools(
         ) {
             tools.addAll(buildSessionPoolTools(settingsStore, sessionPoolStore, conversationId))
         }
-        // 匿名子代理工具只在非匿名宿主会话、且全局开关打开时注册
-        if (includeAnonymousTools && !isAnonymous && conversationId != null &&
-            settingsStore.settingsFlow.value.anonymousSubagentEnabled
-        ) {
+        // 匿名子代理工具只在非匿名宿主会话、且会话级开关打开时注册
+        if (includeAnonymousTools && !isAnonymous && conversationId != null && anonymousSubagentEnabled) {
             tools.addAll(buildAnonymousTools(conversationId))
         }
         if (includeDiffusion && options.contains(LocalToolOption.DiffusionMode) && diffusionController != null) {

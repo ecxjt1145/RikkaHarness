@@ -113,6 +113,35 @@ fun AnonymousSessionsPage(hostId: String) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
+                val enabled = host?.config?.anonymousSubagentEnabled == true
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (enabled) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer
+                        },
+                        contentColor = if (enabled) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        },
+                    ),
+                ) {
+                    Text(
+                        text = if (enabled) {
+                            "宿主 AI 可通过 anonymous_start 创建子代理任务。"
+                        } else {
+                            "当前会话未启用子代理工具，宿主 AI 无法调用 anonymous_start。可在会话池成员卡片菜单中开启。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+            item {
                 Text(
                     text = "这些会话只与宿主通信，不会出现在普通会话列表或池成员选择器里。",
                     style = MaterialTheme.typography.bodySmall,

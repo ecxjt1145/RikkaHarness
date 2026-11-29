@@ -76,6 +76,7 @@ class ChatToolFactory(
         allowIdleExpiry: Boolean = true,
         diffusionUserTurnCount: Long = 0,
         isAnonymous: Boolean = false,
+        anonymousSubagentEnabled: Boolean = false,
         onMountedToolsChanged: suspend (Set<String>) -> Unit = {},
         onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit = {},
     ): ChatToolSession {
@@ -92,6 +93,7 @@ class ChatToolFactory(
             allowIdleExpiry = allowIdleExpiry,
             diffusionUserTurnCount = diffusionUserTurnCount,
             isAnonymous = isAnonymous,
+            anonymousSubagentEnabled = anonymousSubagentEnabled,
             onMountedToolsChanged = onMountedToolsChanged,
             onDiffusionStateChanged = onDiffusionStateChanged,
         )
@@ -172,6 +174,7 @@ class ChatToolFactory(
         private val allowIdleExpiry: Boolean,
         private val diffusionUserTurnCount: Long,
         private val isAnonymous: Boolean,
+        private val anonymousSubagentEnabled: Boolean,
         private val onMountedToolsChanged: suspend (Set<String>) -> Unit,
         private val onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit,
     ) : DiffusionToolController {
@@ -364,6 +367,7 @@ class ChatToolFactory(
         internal fun conversationId(): Uuid = conversationId
         internal fun model(): Model = model
         internal fun settings(): Settings = settings
+        internal fun subagentToolsEnabled(): Boolean = anonymousSubagentEnabled
         internal fun workspaceCwd(): String? = workspaceCwd
     }
 
@@ -393,6 +397,7 @@ class ChatToolFactory(
                     diffusionController = session,
                     conversationId = session.conversationId(),
                     isAnonymous = session.isAnonymous(),
+                    anonymousSubagentEnabled = session.subagentToolsEnabled(),
                 )
             )
             addAll(session.mountedHiddenLocalTools())

@@ -231,13 +231,13 @@ fun AnonymousHostSettingsPage(hostId: String) {
                     onCheckedChange = { enabled ->
                         updateConfig { it.copy(aiCustomizationEnabled = enabled) }
                     },
-                    headlineContent = { Text("AI Custom Configuration") },
+                    headlineContent = { Text("允许 AI 挑选预设") },
                     supportingContent = {
                         Text(
                             text = if (currentConfig.aiCustomizationEnabled) {
-                                "允许宿主 AI 在下列预设中选择"
+                                "宿主 AI 可以在下列预设中选择；未选中时使用默认配置"
                             } else {
-                                "严格使用默认配置；预设保留但 AI 不可选择"
+                                "严格使用默认配置；预设保留但宿主 AI 不能选择"
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

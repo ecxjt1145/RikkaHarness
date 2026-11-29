@@ -26,9 +26,6 @@ import me.rerere.rikkahub.phoneuse.PhoneKey
 import me.rerere.rikkahub.phoneuse.PhoneScreen
 import me.rerere.rikkahub.data.model.DEFAULT_PHONE_USE_BLOCKED_APPS
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
-import me.rerere.rikkahub.phoneuse.PrivilegePhoneController
-import me.rerere.rikkahub.privilege.PrivilegeChannelManager
-import me.rerere.rikkahub.privilege.PrivilegeChannelType
 
 const val PHONE_USE_TOOL_NAME = "phone_use"
 
@@ -66,8 +63,6 @@ internal fun buildPhoneUseTool(
     ownPackageName: String,
     manager: PhoneUseManager,
     blockedApps: () -> Set<String>,
-    privilegeManager: PrivilegeChannelManager? = null,
-    privilegeChannel: () -> PrivilegeChannelType = { PrivilegeChannelType.NONE },
     saveScreenshot: (ByteArray) -> String,
     isFloatingWindowOn: () -> Boolean,
     isSelfInForeground: suspend () -> Boolean = ::isAppInForeground,
@@ -76,8 +71,6 @@ internal fun buildPhoneUseTool(
         ownPackageName = ownPackageName,
         manager = manager,
         blockedApps = blockedApps,
-        privilegeManager = privilegeManager,
-        privilegeChannel = privilegeChannel,
         saveScreenshot = saveScreenshot,
         isFloatingWindowOn = isFloatingWindowOn,
         isSelfInForeground = isSelfInForeground,
@@ -158,8 +151,6 @@ private class PhoneUseSession(
     private val ownPackageName: String,
     private val manager: PhoneUseManager,
     private val blockedApps: () -> Set<String>,
-    private val privilegeManager: PrivilegeChannelManager?,
-    private val privilegeChannel: () -> PrivilegeChannelType,
     private val saveScreenshot: (ByteArray) -> String,
     private val isFloatingWindowOn: () -> Boolean,
     private val isSelfInForeground: suspend () -> Boolean,
@@ -179,12 +170,7 @@ private class PhoneUseSession(
         val baseController = manager.controller.value ?: error(
             "Phone Use is not enabled. Ask the user to turn on \"RikkaHub Phone Use\" in the system accessibility settings."
         )
-        val channel = privilegeChannel()
-        val controller = if (privilegeManager != null && channel != PrivilegeChannelType.NONE) {
-            PrivilegePhoneController(baseController, privilegeManager, channel)
-        } else {
-            baseController
-        }
+        val controller = baseController
         when (val action = params.string("action") ?: error("action is required")) {
             "list_apps" -> text(
                 controller.listApps()

@@ -17,7 +17,6 @@ import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TRANSLATION_PROMPT
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.DEFAULT_PHONE_USE_BLOCKED_APPS
-import me.rerere.rikkahub.privilege.PrivilegeChannelType
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
@@ -107,6 +106,7 @@ data class Settings(
     @Transient
     val init: Boolean = false,
     val dynamicColor: Boolean = true,
+    @Deprecated("Superseded by ConversationConfig.anonymousSubagentEnabled; retained for deserialization only.")
     val anonymousSubagentEnabled: Boolean = true,
     val themeId: String = PresetThemes[0].id,
     val customThemes: List<CustomTheme> = emptyList(),
@@ -135,8 +135,6 @@ data class Settings(
     val autoCompressThreshold: Float = 0.8f,
     // Phone Use 禁止操作的应用包名；用户可自定义追加/移除
     val phoneUseBlockedApps: List<String> = DEFAULT_PHONE_USE_BLOCKED_APPS.toList(),
-    // Phone Use 点击/滑动/按键使用的提权通道；NONE 表示只用无障碍
-    val phoneUsePrivilegeChannel: PrivilegeChannelType = PrivilegeChannelType.NONE,
     val ocrModelId: Uuid = Uuid.random(),
     val ocrPrompt: String = DEFAULT_OCR_PROMPT,
     val assistantId: Uuid = DEFAULT_ASSISTANT_ID,

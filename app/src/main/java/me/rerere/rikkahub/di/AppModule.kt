@@ -12,7 +12,6 @@ import me.rerere.rikkahub.data.anonymous.AnonymousTaskStore
 import me.rerere.rikkahub.data.sessionpool.SessionPoolStore
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
-import me.rerere.rikkahub.privilege.PrivilegeChannelManager
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.ChatNotificationManager
@@ -41,10 +40,6 @@ val appModule = module {
     }
 
     single {
-        PrivilegeChannelManager(get())
-    }
-
-    single {
         SessionPoolStore(get())
     }
 
@@ -53,7 +48,7 @@ val appModule = module {
     }
 
     single {
-        LocalTools(get(), get(), get(), get(), get(), get(), get(), get(), get(), get())
+        LocalTools(get(), get(), get(), get(), get(), get(), get(), get(), get())
     }
 
     single {

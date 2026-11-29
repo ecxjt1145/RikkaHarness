@@ -86,9 +86,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
@@ -110,6 +114,7 @@ import me.rerere.rikkahub.data.datastore.SessionPoolMember
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.sessionpool.AutoReturnMode
 import me.rerere.rikkahub.data.sessionpool.AutoReturnPolicy
@@ -120,7 +125,6 @@ import me.rerere.rikkahub.ui.components.ui.Greeting
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
-import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -161,9 +165,32 @@ class SessionPoolVM(
         }
     }
 
-    fun setAnonymousSubagentEnabled(enabled: Boolean) {
+    private val _anonymousEnabled = MutableStateFlow<Map<Uuid, Boolean>>(emptyMap())
+    val anonymousEnabled: StateFlow<Map<Uuid, Boolean>> = _anonymousEnabled.asStateFlow()
+
+    fun loadAnonymousEnabled(ids: Collection<Uuid>) {
+        if (ids.isEmpty()) return
         viewModelScope.launch {
-            settingsStore.update { it.copy(anonymousSubagentEnabled = enabled) }
+            val loaded = ids.distinct().mapNotNull { id ->
+                conversationRepository.getConversationById(id)?.let { conversation ->
+                    id to (conversation.config?.anonymousSubagentEnabled == true)
+                }
+            }.toMap()
+            _anonymousEnabled.update { it + loaded }
+        }
+    }
+
+    fun setAnonymousSubagentEnabled(conversationId: Uuid, enabled: Boolean) {
+        viewModelScope.launch {
+            val conversation = conversationRepository.getConversationById(conversationId) ?: return@launch
+            val settings = settingsStore.awaitLoaded()
+            val base = conversation.config ?: conversation.bindConfig(settings).config ?: return@launch
+            if (base.anonymousSubagentEnabled != enabled) {
+                conversationRepository.updateConversationConfig(
+                    conversation.copy(config = base.copy(anonymousSubagentEnabled = enabled))
+                )
+            }
+            _anonymousEnabled.update { it + (conversationId to enabled) }
         }
     }
 }
@@ -175,6 +202,7 @@ fun SettingSessionPoolPage(vm: SessionPoolVM = koinViewModel()) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var showHelp by remember { mutableStateOf(false) }
     val navController = LocalNavController.current
+    val anonymousEnabled by vm.anonymousEnabled.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
@@ -199,12 +227,15 @@ fun SettingSessionPoolPage(vm: SessionPoolVM = koinViewModel()) {
                 .padding(innerPadding)
                 .padding(16.dp),
         ) {
-            AnonymousSubagentSection(vm = vm)
-            Spacer(modifier = Modifier.height(12.dp))
             SessionPoolManagerSection(
                 vm = vm,
+                anonymousEnabled = anonymousEnabled,
+                onSetAnonymousSubagentEnabled = vm::setAnonymousSubagentEnabled,
                 onOpenAnonymous = { hostId ->
                     navController.navigate(Screen.AnonymousSessions(hostId.toString()))
+                },
+                onOpenAnonymousSettings = { hostId ->
+                    navController.navigate(Screen.AnonymousHostSettings(hostId.toString()))
                 },
             )
         }
@@ -215,26 +246,14 @@ fun SettingSessionPoolPage(vm: SessionPoolVM = koinViewModel()) {
     }
 }
 
-@Composable
-private fun AnonymousSubagentSection(vm: SessionPoolVM) {
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    CardGroup {
-        switchItem(
-            checked = settings.anonymousSubagentEnabled,
-            onCheckedChange = vm::setAnonymousSubagentEnabled,
-            headlineContent = { Text("匿名子代理") },
-            supportingContent = {
-                Text("允许宿主对话通过 anonymous_start 创建异步子任务；关闭后新的调用会被拒绝。")
-            },
-        )
-    }
-}
-
 /** 会话池管理区块：Material You 卡片列表 + 新建 + 编辑。 */
 @Composable
 fun SessionPoolManagerSection(
     vm: SessionPoolVM = koinViewModel(),
+    anonymousEnabled: Map<Uuid, Boolean> = emptyMap(),
+    onSetAnonymousSubagentEnabled: (Uuid, Boolean) -> Unit = { _, _ -> },
     onOpenAnonymous: (Uuid) -> Unit = {},
+    onOpenAnonymousSettings: (Uuid) -> Unit = {},
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     var editingPool by remember { mutableStateOf<SessionPoolConfig?>(null) }
@@ -372,6 +391,7 @@ fun SessionPoolManagerSection(
             onDismiss = { editingPool = null },
             onSave = { updated ->
                 vm.save(updated)
+                vm.loadAnonymousEnabled(updated.members.map { it.conversationId })
                 editingPool = null
             },
             onDelete = {
@@ -379,6 +399,10 @@ fun SessionPoolManagerSection(
                 editingPool = null
             },
             onOpenAnonymous = onOpenAnonymous,
+            onOpenAnonymousSettings = onOpenAnonymousSettings,
+            anonymousEnabled = anonymousEnabled,
+            onSetAnonymousSubagentEnabled = onSetAnonymousSubagentEnabled,
+            onLoadAnonymousEnabled = vm::loadAnonymousEnabled,
         )
     }
 }
@@ -521,6 +545,10 @@ private fun SessionPoolEditSheet(
     onSave: (SessionPoolConfig) -> Unit,
     onDelete: () -> Unit,
     onOpenAnonymous: (Uuid) -> Unit = {},
+    onOpenAnonymousSettings: (Uuid) -> Unit = {},
+    anonymousEnabled: Map<Uuid, Boolean> = emptyMap(),
+    onSetAnonymousSubagentEnabled: (Uuid, Boolean) -> Unit = { _, _ -> },
+    onLoadAnonymousEnabled: (Collection<Uuid>) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isNew = remember(pool.id) { pool.name.isBlank() }
@@ -528,6 +556,9 @@ private fun SessionPoolEditSheet(
     var description by remember(pool.id) { mutableStateOf(pool.description) }
     val members = remember(pool.id) {
         mutableStateListOf<SessionPoolMember>().apply { addAll(pool.members) }
+    }
+    LaunchedEffect(members.map { it.conversationId }) {
+        onLoadAnonymousEnabled(members.map { it.conversationId })
     }
     var showAddMember by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
@@ -823,8 +854,28 @@ private fun SessionPoolEditSheet(
                                             expanded = memberMenuOpen,
                                             onDismissRequest = { memberMenuOpen = false },
                                         ) {
+                                            val enabled = anonymousEnabled[member.conversationId] == true
                                             DropdownMenuItem(
-                                                text = { Text("匿名会话") },
+                                                text = { Text("启用子代理") },
+                                                trailingIcon = {
+                                                    Switch(
+                                                        checked = enabled,
+                                                        onCheckedChange = null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    onSetAnonymousSubagentEnabled(member.conversationId, !enabled)
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("子代理设置") },
+                                                onClick = {
+                                                    memberMenuOpen = false
+                                                    onOpenAnonymousSettings(member.conversationId)
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("子代理会话") },
                                                 onClick = {
                                                     memberMenuOpen = false
                                                     onOpenAnonymous(member.conversationId)

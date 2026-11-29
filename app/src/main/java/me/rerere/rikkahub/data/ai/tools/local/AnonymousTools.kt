@@ -71,11 +71,7 @@ private fun buildAnonymousStartTool(conversationId: Uuid): Tool = Tool(
         val repo = GlobalContext.get().get<ConversationRepository>()
         val store = GlobalContext.get().get<AnonymousTaskStore>()
         val chat = GlobalContext.get().get<ChatService>()
-        val settingsStore = GlobalContext.get().get<SettingsStore>()
-        val settings = settingsStore.awaitLoaded()
-        if (!settings.anonymousSubagentEnabled) {
-            return@Tool listOf(UIMessagePart.Text(errorJson("anonymous subagent is disabled")))
-        }
+        val settings = GlobalContext.get().get<SettingsStore>().awaitLoaded()
         val host = repo.getConversationById(conversationId)
             ?: return@Tool listOf(UIMessagePart.Text(errorJson("conversation not found")))
         if (host.isAnonymous) return@Tool listOf(UIMessagePart.Text(errorJson("anonymous child cannot start subagents")))

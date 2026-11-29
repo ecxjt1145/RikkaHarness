@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.model
 
+import kotlinx.serialization.encodeToString
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
@@ -9,6 +10,7 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionMountState
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -187,6 +189,38 @@ class ConversationConfigTest {
         assertEquals(setOf(newInjection), conversation.modeInjectionIds)
         // 不随会话固定的字段仍然写回助手
         assertEquals(assistant.copy(quickMessageIds = updated.quickMessageIds), stored)
+    }
+
+    @Test
+    fun `anonymous subagent is disabled by default and tolerates missing json field`() {
+        assertFalse(ConversationConfig().anonymousSubagentEnabled)
+
+        val decoded = JsonInstant.decodeFromString<ConversationConfig>(
+            """{"chatModelId":"00000000-0000-0000-0000-000000000001"}"""
+        )
+        assertFalse(decoded.anonymousSubagentEnabled)
+    }
+
+    @Test
+    fun `anonymous subagent flag round trips through json`() {
+        val config = ConversationConfig(anonymousSubagentEnabled = true)
+        val encoded = JsonInstant.encodeToString(config)
+        val decoded = JsonInstant.decodeFromString<ConversationConfig>(encoded)
+        assertTrue(decoded.anonymousSubagentEnabled)
+    }
+
+    @Test
+    fun `assistant update keeps anonymous subagent flag`() {
+        val bound = conversation().bindConfig(settings()).let { conversation ->
+            conversation.copy(
+                config = conversation.config?.copy(anonymousSubagentEnabled = true)
+            )
+        }
+        val updated = settings().getAssistantOf(bound).copy(reasoningLevel = ReasoningLevel.LOW)
+
+        val changed = bound.withAssistantUpdate(updated, settings())
+
+        assertTrue(changed.config?.anonymousSubagentEnabled == true)
     }
 
     @Test

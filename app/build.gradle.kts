@@ -22,8 +22,8 @@ android {
         applicationId = "com.rikka.harness"
         minSdk = 26
         targetSdk = 37
-        versionCode = 203
-        versionName = "3.3.0-beta.5"
+        versionCode = 204
+        versionName = "3.3.0-beta.6"
 
         multiDexEnabled = true
         multiDexKeepProguard = file("multidex-keep.pro")
@@ -194,10 +194,6 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 dependencies {
     implementation("androidx.multidex:multidex:2.0.1")
 
-    // 已授权的 Shizuku / Dhizuku 通道；不在应用内请求权限
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
-    implementation("dev.rikka.shizuku:aidl:13.1.5")
     implementation(libs.quickjs)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

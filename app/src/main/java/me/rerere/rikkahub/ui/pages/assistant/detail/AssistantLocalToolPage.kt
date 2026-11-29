@@ -2,9 +2,7 @@ package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import android.Manifest
 import androidx.annotation.StringRes
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -56,7 +53,6 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
-import me.rerere.rikkahub.privilege.PrivilegeChannelType
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -338,25 +334,6 @@ private fun AssistantLocalToolContent(
                                 showBlockedAppsDialog = true
                             }) {
                                 Text("自定义禁用应用")
-                            }
-                            Text("Phone Use 提权通道", style = MaterialTheme.typography.labelLarge)
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                PrivilegeChannelType.entries.forEach { channel ->
-                                    FilterChip(
-                                        selected = settings.phoneUsePrivilegeChannel == channel,
-                                        onClick = {
-                                            scope.launch {
-                                                settingsStore.update {
-                                                    it.copy(phoneUsePrivilegeChannel = channel)
-                                                }
-                                            }
-                                        },
-                                        label = { Text(channel.name) },
-                                    )
-                                }
                             }
                         }
                     },

@@ -123,7 +123,6 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(ENABLE_AUTO_COMPRESS, Settings::enableAutoCompress) { copy(enableAutoCompress = it) },
         plain(AUTO_COMPRESS_THRESHOLD, Settings::autoCompressThreshold) { copy(autoCompressThreshold = it) },
         json(PHONE_USE_BLOCKED_APPS, Settings::phoneUseBlockedApps) { copy(phoneUseBlockedApps = it) },
-        json(PHONE_USE_PRIVILEGE_CHANNEL, Settings::phoneUsePrivilegeChannel) { copy(phoneUsePrivilegeChannel = it) },
 
         // 提供商
         json(PROVIDERS, Settings::providers) { copy(providers = it) },

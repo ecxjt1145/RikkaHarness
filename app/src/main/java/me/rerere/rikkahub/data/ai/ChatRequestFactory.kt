@@ -139,6 +139,7 @@ class ChatRequestFactory(
             initialDiffusionLastAutoUnmount = conversation.config?.diffusionLastAutoUnmount,
             allowIdleExpiry = !conversation.isAwaitingToolApproval,
             diffusionUserTurnCount = conversation.config?.diffusionUserTurnCount ?: 0,
+            anonymousSubagentEnabled = conversation.config?.anonymousSubagentEnabled == true,
             onMountedToolsChanged = onMountedToolsChanged,
             onDiffusionStateChanged = onDiffusionStateChanged,
         )

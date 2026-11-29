@@ -131,7 +131,6 @@ class SettingsStore internal constructor(
         // 自动压缩
         val ENABLE_AUTO_COMPRESS = booleanPreferencesKey("enable_auto_compress")
         val PHONE_USE_BLOCKED_APPS = stringPreferencesKey("phone_use_blocked_apps")
-        val PHONE_USE_PRIVILEGE_CHANNEL = stringPreferencesKey("phone_use_privilege_channel")
         val AUTO_COMPRESS_THRESHOLD = floatPreferencesKey("auto_compress_threshold")
 
         // 提供商

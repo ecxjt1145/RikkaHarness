@@ -47,6 +47,11 @@ data class ConversationConfig(
     val diffusionLastAutoUnmount: DiffusionAutoUnmount? = null,
     // 用户发起的真实轮数；notice/subagent/压缩步骤不增加
     val diffusionUserTurnCount: Long = 0,
+    /**
+     * 会话级匿名子代理开关。默认关闭：只有用户从会话池成员卡片的菜单
+     * 手动打开后，宿主 AI 才会看到 anonymous_* 工具。
+     */
+    val anonymousSubagentEnabled: Boolean = false,
     // 匿名子会话本地覆盖；null = 继承宿主所属助手
     val systemPromptOverride: String? = null,
     val temperatureOverride: Float? = null,
@@ -119,6 +124,7 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
                 diffusionMountStates = config.diffusionMountStates,
                 diffusionLastAutoUnmount = config.diffusionLastAutoUnmount,
                 diffusionUserTurnCount = config.diffusionUserTurnCount,
+                anonymousSubagentEnabled = config.anonymousSubagentEnabled,
                 systemPromptOverride = config.systemPromptOverride,
                 temperatureOverride = config.temperatureOverride,
                 topPOverride = config.topPOverride,
