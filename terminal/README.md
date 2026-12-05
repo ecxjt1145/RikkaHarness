@@ -11,7 +11,12 @@
 
 ## 与上游的差异
 
-- 原生部分不用上游的 `termux.c`, 改为 `src/main/cpp/termux_pty.cpp`, 以 16KB 页对齐编译
+- 原生部分不用上游的 `termux.c`, 改为 `src/main/cpp/termux_pty.c` —— 上游 `termux_pty.cpp` 的 C 移植,
+  argv/envp 用 `calloc` 数组代替 `std::vector`, 因此 libtermux.so 不依赖 `libc++_shared.so`
+- 构建机没有 NDK, 所以本模块**不启用** `externalNativeBuild`; 预编译好的
+  `src/main/jniLibs/arm64-v8a/libtermux.so` 直接提交在仓库里由 AGP 打包。
+  改动 `termux_pty.c` 后必须重新编译并覆盖该文件 (命令见 `src/main/cpp/CMakeLists.txt`),
+  务必保留 `-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384` 以支持 16KB 页
 - `TerminalSession` 不再直接管理本地进程, 改为通过 `TerminalTransport` 收发数据, 以便接入远程 shell:
   本地 pty 进程挪到 `LocalPtyTransport` (fd 改由 `ParcelFileDescriptor` 持有, 不再反射 `FileDescriptor` 私有字段);
   进程在后台线程启动, 启动失败时在终端里打印原因; 退出前等待读线程取完最后的输出;
