@@ -147,6 +147,28 @@ data class DiffusionAutoUnmount(
     val at: Long,
 )
 
+/**
+ * Model-facing explanation for an automatic unmount.
+ * Returns one sentence that says what happened and why, without any code identifiers.
+ */
+fun diffusionUnmountExplanation(unmount: DiffusionAutoUnmount): String {
+    val reason = unmount.reason
+    return when {
+        reason == "idle_timeout" -> "removed because it was not used within the preset's idle window"
+        reason == "turn_count" -> "removed because it was not used for the number of turns the preset allows"
+        reason == "model_change" -> "removed because the model changed and the preset unmounts it on model switch"
+        reason.startsWith("mounted:") && reason.length > "mounted:".length -> {
+            // 只按第一个冒号切开，名字本身可能带下划线和双下划线（mcp__server__tool）
+            val other = reason.substringAfter(':')
+            "removed because you mounted `$other`, and the preset declares these two tools mutually exclusive"
+        }
+        else -> "removed by the preset's lifecycle rule"
+    }
+}
+
+fun diffusionUnmountReportLine(unmount: DiffusionAutoUnmount): String =
+    "`${unmount.name}` ${diffusionUnmountExplanation(unmount)}"
+
 data class DiffusionRuntimeSnapshot(
     val mountedNames: Set<String>,
     val mountStates: List<DiffusionMountState>,

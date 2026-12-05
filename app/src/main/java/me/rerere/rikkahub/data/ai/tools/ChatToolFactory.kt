@@ -181,7 +181,7 @@ class ChatToolFactory(
         private val mounted = initialMounted.toMutableSet()
         private var mountStates = initialMountStates
         private var lastAutoUnmount: DiffusionAutoUnmount? = initialLastAutoUnmount
-        private var lastAutoUnmounts: List<DiffusionEntryRef> = emptyList()
+        private var lastAutoUnmounts: List<DiffusionAutoUnmount> = emptyList()
         private val inFlightRefs = mutableSetOf<DiffusionEntryRef>()
         private var cachedTools: List<Tool>? = null
         private var lastLifecycleSnapshot: DiffusionRuntimeSnapshot? = null
@@ -249,7 +249,7 @@ class ChatToolFactory(
             mountStates = result.snapshot.mountStates
             if (result.autoUnmounted.isNotEmpty()) {
                 lastAutoUnmount = result.autoUnmounted.last()
-                lastAutoUnmounts = result.autoUnmounted.map { it.ref }
+                lastAutoUnmounts = result.autoUnmounted
             }
             if (changed) {
                 cachedTools = null
@@ -278,7 +278,7 @@ class ChatToolFactory(
             return changed
         }
 
-        override fun takeLastAutoUnmounts(): List<DiffusionEntryRef> {
+        override fun takeLastAutoUnmounts(): List<DiffusionAutoUnmount> {
             val result = lastAutoUnmounts
             lastAutoUnmounts = emptyList()
             return result
@@ -286,6 +286,16 @@ class ChatToolFactory(
 
         override fun lastAutoUnmountSummary(): String? = lastAutoUnmount?.let {
             "${it.name} · ${it.reason} · ${it.at}"
+        }
+
+        override fun lastAutoUnmountEntry(): DiffusionAutoUnmount? = lastAutoUnmount
+
+        override fun scopeIncludes(name: String): Boolean {
+            val entry = entries().firstOrNull { it.name == name } ?: return true
+            val preset = DiffusionLifecycleEngine.mergePresets(
+                if (allowIdleExpiry) diffusionPresets else emptyList()
+            ) ?: return true
+            return preset.scope.includes(entry.ref)
         }
 
         private fun snapshot(): DiffusionRuntimeSnapshot =
@@ -312,7 +322,7 @@ class ChatToolFactory(
                 evaluation.snapshot.mountStates != mountStates
             if (evaluation.removed.isNotEmpty()) {
                 lastAutoUnmount = evaluation.removed.last()
-                lastAutoUnmounts = evaluation.removed.map { it.ref }
+                lastAutoUnmounts = evaluation.removed
             }
             if (!changed) return
             mounted.clear()

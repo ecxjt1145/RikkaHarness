@@ -13,7 +13,9 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.utils.JsonInstantPretty
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
+import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionUnmountReportLine
 
 const val DIFFUSION_MODE_TOOL_NAME = "diffusion_mode"
 
@@ -39,8 +41,17 @@ interface DiffusionToolController {
     fun mountedNames(): Set<String>
     suspend fun mount(name: String): Boolean
     suspend fun unmount(name: String): Boolean
-    fun takeLastAutoUnmounts(): List<DiffusionEntryRef> = emptyList()
+
+    /** 取走自上次调用以来被预设自动卸载的条目，带完整原因。 */
+    fun takeLastAutoUnmounts(): List<DiffusionAutoUnmount> = emptyList()
+
     fun lastAutoUnmountSummary(): String? = null
+
+    /** 最近一次自动卸载的原始记录；摘要字符串已经丢掉了原因语义，解释要用它。 */
+    fun lastAutoUnmountEntry(): DiffusionAutoUnmount? = null
+
+    /** 当前生效预设的 scope 是否包含该条目；只用于解释规则为什么能在 scope 外触发。 */
+    fun scopeIncludes(name: String): Boolean = true
 }
 
 fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
@@ -52,6 +63,7 @@ fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
         Call the mounted tool directly; never try to execute it through this tool.
         Mounted state belongs to the current conversation. It stays until explicitly unmounted,
         or until the user-selected lifecycle preset automatically removes it (idle/model-change/another-tool-mounted rules).
+        Every action returns a `report` that says what is mounted now and why anything was removed.
     """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
@@ -92,42 +104,125 @@ fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
             ?: error("action is required")
         when (action) {
             "list" -> listEntries(controller, params)
-            "mount" -> {
-                val name = params.string("name") ?: error("name is required for action=mount")
-                val mounted = controller.mount(name)
-                if (!mounted) error("Hidden entry not found: $name")
-                val autoUnmounted = controller.takeLastAutoUnmounts()
-                listOf(
-                    UIMessagePart.Text(
-                        buildJsonObject {
-                            put("ok", true)
-                            put("mounted", true)
-                            put("name", name)
-                            put("auto_unmounted", buildJsonArray {
-                                autoUnmounted.forEach { add(it.displayName.ifBlank { it.key }) }
-                            })
-                            put("message", "The tool is now in your normal tool list and can be called directly from the next step.")
-                        }.toString()
-                    )
-                )
-            }
-            "unmount" -> {
-                val name = params.string("name") ?: error("name is required for action=unmount")
-                controller.unmount(name)
-                listOf(
-                    UIMessagePart.Text(
-                        buildJsonObject {
-                            put("ok", true)
-                            put("mounted", false)
-                            put("name", name)
-                        }.toString()
-                    )
-                )
-            }
+            "mount" -> mountEntry(controller, params)
+            "unmount" -> unmountEntry(controller, params)
             else -> error("Unsupported diffusion mode action: $action")
         }
     },
 )
+
+private suspend fun mountEntry(
+    controller: DiffusionToolController,
+    params: JsonObject,
+): List<UIMessagePart> {
+    val name = params.string("name") ?: error("name is required for action=mount")
+    // 名字写错是模型能自己纠正的错误，不该把整轮对话推进异常分支
+    if (!controller.mount(name)) {
+        return listOf(
+            UIMessagePart.Text(
+                buildJsonObject {
+                    put("ok", false)
+                    put("mounted", false)
+                    put("name", name)
+                    put(
+                        "report",
+                        "No hidden entry named `$name`. Use `diffusion_mode` with `action=list` " +
+                            "to see the exact names; names are case-sensitive.",
+                    )
+                }.toString()
+            )
+        )
+    }
+    val autoUnmounted = controller.takeLastAutoUnmounts()
+    val report = buildString {
+        append("Mounted `$name`. It is now in your tool list with the full schema; ")
+        append("call it directly from the next step, not through `diffusion_mode`.")
+        if (autoUnmounted.isNotEmpty()) {
+            append("\n\nAuto-unmounted by the preset:")
+            autoUnmounted.forEach { unmount ->
+                append("\n- ")
+                append(diffusionUnmountReportLine(unmount))
+                // 规则命中的是被卸载项，触发它的是刚挂载的工具；两者 scope 不一致时说明一下
+                if (unmount.reason.startsWith("mounted:") && !controller.scopeIncludes(name)) {
+                    append(". This rule comes from the preset's tool rule for `$name`; ")
+                    append("the scope check is what allowed it to fire.")
+                }
+            }
+        }
+        append("\n\n")
+        append(mountedStateLine(controller))
+    }
+    return listOf(
+        UIMessagePart.Text(
+            buildJsonObject {
+                put("ok", true)
+                put("mounted", true)
+                put("name", name)
+                put("auto_unmounted", buildJsonArray {
+                    autoUnmounted.forEach { add(it.ref.displayName.ifBlank { it.ref.key }) }
+                })
+                put("message", "The tool is now in your normal tool list and can be called directly from the next step.")
+                put("report", report)
+            }.toString()
+        )
+    )
+}
+
+private suspend fun unmountEntry(
+    controller: DiffusionToolController,
+    params: JsonObject,
+): List<UIMessagePart> {
+    val name = params.string("name") ?: error("name is required for action=unmount")
+    if (controller.entries().none { it.name == name }) {
+        return listOf(
+            UIMessagePart.Text(
+                buildJsonObject {
+                    put("ok", false)
+                    put("mounted", false)
+                    put("name", name)
+                    put("report", "`$name` is not in the diffusion catalogue at all.")
+                }.toString()
+            )
+        )
+    }
+    // unmount 只返回 Boolean，调用前先记下真实状态，报告才能说实话
+    val wasMounted = name in controller.mountedNames()
+    controller.unmount(name)
+    val report = buildString {
+        if (wasMounted) {
+            append("Unmounted `$name`. It is no longer in your tool list.")
+        } else {
+            append("`$name` was not mounted, so nothing changed.")
+        }
+        append("\n\n")
+        append(mountedStateLine(controller))
+    }
+    return listOf(
+        UIMessagePart.Text(
+            buildJsonObject {
+                put("ok", true)
+                put("mounted", false)
+                put("name", name)
+                put("report", report)
+            }.toString()
+        )
+    )
+}
+
+/** 当前仍在扩散目录里的挂载项，排序后用于稳定输出。 */
+private fun mountedNow(controller: DiffusionToolController): List<String> {
+    val available = controller.entries().mapTo(HashSet()) { it.name }
+    return controller.mountedNames().filter { it in available }.sorted()
+}
+
+private fun mountedStateLine(controller: DiffusionToolController): String {
+    val names = mountedNow(controller)
+    return if (names.isEmpty()) {
+        "Nothing else is mounted right now."
+    } else {
+        "Currently mounted: " + names.joinToString(", ") { "`$it`" }
+    }
+}
 
 private fun listEntries(
     controller: DiffusionToolController,
@@ -171,6 +266,40 @@ private fun listEntries(
         .take(limit)
         .toList()
 
+    val report = buildString {
+        if (mounted.isEmpty()) {
+            append("Nothing is mounted.")
+        } else {
+            append("Mounted (${mounted.size}): ")
+            append(mounted.sorted().joinToString(", ") { "`$it`" })
+            append('.')
+        }
+        append("\n\n")
+        append("Showing ${entries.size} of ${availableEntries.size} hidden entries")
+        val filters = buildList {
+            if (queryTerms.isNotEmpty()) add("matching `${queryTerms.joinToString(" ")}`")
+            category?.let { add("in category `$it`") }
+        }
+        if (filters.isNotEmpty()) {
+            append(' ')
+            append(filters.joinToString(" "))
+        }
+        append('.')
+        controller.lastAutoUnmountEntry()?.let { unmount ->
+            append("\n\nLast auto-unmount: ")
+            append(diffusionUnmountReportLine(unmount))
+            append('.')
+        }
+        if (entries.isEmpty() && availableEntries.isNotEmpty()) {
+            append("\n\nNothing matches the current filter; drop `query` and `category` to see all ")
+            append(availableEntries.size)
+            append(" hidden entries.")
+        }
+        if (mounted.isEmpty() && availableEntries.isNotEmpty()) {
+            append("\n\nNothing is mounted; mount one by its exact name with `action=mount`.")
+        }
+    }
+
     val payload = buildJsonObject {
         controller.lastAutoUnmountSummary()?.let { put("last_auto_unmount", it) }
         put("mounted", buildJsonArray {
@@ -187,6 +316,7 @@ private fun listEntries(
                 })
             }
         })
+        put("report", report)
     }
     return listOf(UIMessagePart.Text(JsonInstantPretty.encodeToString(payload)))
 }
