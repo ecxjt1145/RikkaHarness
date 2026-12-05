@@ -2025,4 +2025,16 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="backup_page_import_deepseek_complete">DeepSeek 导入完成</string>
   <string name="backup_page_import_deepseek_summary">已导入 %1$d 个会话\n跳过 %2$d 个已存在会话\n跳过 %3$d 个空会话\n%4$d 个附件未包含在导出包中或无法导入，已保留文件名提示。</string>
   <string name="backup_page_import_deepseek_missing_attachment">[附件未包含在导出包中或无法导入：%1$s]</string>
+  <string name="chat_page_compress_history">压缩历史</string>
+  <string name="chat_page_compress_history_empty">这个会话还没有压缩过历史</string>
+  <string name="chat_page_compress_status_active">生效中</string>
+  <string name="chat_page_compress_status_overridden">已被覆盖</string>
+  <string name="chat_page_compress_status_disabled">已停用</string>
+  <string name="chat_page_compress_covered_summary">压缩了 %1$d 条消息 · 摘要 %2$d 字</string>
+  <string name="chat_page_compress_disable_last_title">停用最后一个压缩点？</string>
+  <string name="chat_page_compress_disable_last_message">停用后完整历史都会发送给模型，可能超出上下文长度。</string>
+  <string name="chat_page_compress_delete_confirm_title">删除这个压缩点？</string>
+  <string name="chat_page_compress_delete_confirm_message">删除后无法恢复，摘要内容会永久丢失。</string>
+  <string name="chat_page_compress_expand">查看</string>
+  <string name="chat_page_compress_collapse">收起</string>
 </resources>

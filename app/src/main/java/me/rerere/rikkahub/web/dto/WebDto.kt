@@ -236,6 +236,7 @@ data class MessageDto(
     val stepCount: Int? = null,
     val translation: String? = null,
     val isContextCheckpoint: Boolean = false,
+    val checkpointEnabled: Boolean = true,
 )
 
 @Serializable
@@ -381,4 +382,5 @@ fun UIMessage.toDto() = MessageDto(
     stepCount = stepCount,
     translation = translation,
     isContextCheckpoint = isContextCheckpoint,
+    checkpointEnabled = checkpointEnabled,
 )

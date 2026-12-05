@@ -59,7 +59,9 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.getAssistantById
+import me.rerere.rikkahub.data.model.CheckpointStatus
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.checkpointEntries
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.withConversation
 import me.rerere.rikkahub.service.ChatError
@@ -295,6 +297,11 @@ private fun ChatListNormal(
             .associateBy { it.id }
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
+    // 每个检查点当前的生效状态：只有最后一个启用的那个真正决定请求从哪里开始
+    val checkpointStatuses = remember(conversation.messageNodes) {
+        conversation.currentMessages.checkpointEntries()
+            .associate { entry -> entry.message.id to entry.status }
+    }
 
     Box(
         modifier = Modifier
@@ -384,6 +391,8 @@ private fun ChatListNormal(
                                         .subList(0, conversation.messageNodes.indexOf(node) + 1)
                                 )
                             },
+                            checkpointStatus = checkpointStatuses[node.currentMessage.id]
+                                ?: CheckpointStatus.ACTIVE,
                             onUpdate = {
                                 onUpdateMessage(it)
                             },

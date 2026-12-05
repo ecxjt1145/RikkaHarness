@@ -32,6 +32,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Package01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.model.CheckpointStatus
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.RotatingChevron
 
@@ -45,8 +46,23 @@ fun ChatMessageContextCheckpoint(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    status: CheckpointStatus = CheckpointStatus.ACTIVE,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    // 不生效的检查点压暗，并在分隔线文字后标出状态；展开后的内容和按钮保持不变
+    val muted = status != CheckpointStatus.ACTIVE
+    val dividerTint = MaterialTheme.colorScheme.onSurfaceVariant
+        .copy(alpha = if (muted) 0.6f else 1f)
+    val dividerLabel = buildString {
+        append(stringResource(R.string.chat_page_compress_checkpoint_title))
+        when (status) {
+            CheckpointStatus.ACTIVE -> Unit
+            CheckpointStatus.OVERRIDDEN ->
+                append(" · ").append(stringResource(R.string.chat_page_compress_status_overridden))
+            CheckpointStatus.DISABLED ->
+                append(" · ").append(stringResource(R.string.chat_page_compress_status_disabled))
+        }
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -66,12 +82,12 @@ fun ChatMessageContextCheckpoint(
                 imageVector = HugeIcons.Package01,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = dividerTint,
             )
             Text(
-                text = stringResource(R.string.chat_page_compress_checkpoint_title),
+                text = dividerLabel,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = dividerTint,
             )
             RotatingChevron(expanded = expanded, size = 16.dp)
             HorizontalDivider(modifier = Modifier.weight(1f))

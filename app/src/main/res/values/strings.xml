@@ -2023,4 +2023,16 @@
   <string name="backup_page_import_deepseek_complete">DeepSeek import complete</string>
   <string name="backup_page_import_deepseek_summary">Conversations imported: %1$d\nExisting conversations skipped: %2$d\nEmpty conversations skipped: %3$d\nAttachments missing from the export or unable to be imported: %4$d. Their file names have been kept as placeholders.</string>
   <string name="backup_page_import_deepseek_missing_attachment">[Attachment missing from the export or unable to be imported: %1$s]</string>
+  <string name="chat_page_compress_history">Compression history</string>
+  <string name="chat_page_compress_history_empty">No compression checkpoints yet</string>
+  <string name="chat_page_compress_status_active">Active</string>
+  <string name="chat_page_compress_status_overridden">Overridden</string>
+  <string name="chat_page_compress_status_disabled">Disabled</string>
+  <string name="chat_page_compress_covered_summary">%1$d messages covered · %2$d chars</string>
+  <string name="chat_page_compress_disable_last_title">Disable the last checkpoint?</string>
+  <string name="chat_page_compress_disable_last_message">The full history will be sent to the model and may exceed the context window.</string>
+  <string name="chat_page_compress_delete_confirm_title">Delete this checkpoint?</string>
+  <string name="chat_page_compress_delete_confirm_message">This cannot be undone; the summary will be lost.</string>
+  <string name="chat_page_compress_expand">View</string>
+  <string name="chat_page_compress_collapse">Collapse</string>
 </resources>

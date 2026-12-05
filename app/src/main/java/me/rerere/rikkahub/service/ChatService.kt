@@ -64,6 +64,7 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.ConversationConfig
+import me.rerere.rikkahub.data.model.compressionRange
 import me.rerere.rikkahub.data.model.toConversationConfig
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
@@ -1576,11 +1577,14 @@ class ChatService(
     ) {
         val conversation = session.state.value
         val nodes = conversation.messageNodes
-        val checkpointIndex = nodes.indexOfLast { it.currentMessage.isContextCheckpoint }
+        // 压缩请求读取 0..endIndex 的整段历史，新摘要天然包含上一份摘要；
+        // 起点只决定“还有没有新内容可压缩”，固定取最后一个检查点，与是否启用无关
+        val range = nodes.compressionRange(keepRecentMessages)
+        val checkpointIndex = range.checkpointIndex
         // 压缩范围是 (checkpointIndex, endIndex)，之后的节点原样保留
-        val endIndex = nodes.size - keepRecentMessages.coerceAtLeast(0)
+        val endIndex = range.endIndex
         // 上一个检查点之后没有可压缩的消息
-        if (endIndex <= checkpointIndex + 1) {
+        if (range.isEmpty) {
             throw IllegalStateException(
                 context.getString(
                     if (keepRecentMessages > 0) {
@@ -2039,6 +2043,37 @@ class ChatService(
 
         mutate(conversationId) { conversation ->
             conversation.editMessage(messageId, parts.replaceUserRegexes(settings.getStoredAssistantOf(conversation)))
+        }
+    }
+
+    /**
+     * 启用/停用一个压缩检查点。停用后该检查点不再截断历史，组装请求改从更早的启用检查点开始。
+     * 生成期间不允许改动，和压缩使用同一条规则。
+     */
+    suspend fun setCheckpointEnabled(
+        conversationId: Uuid,
+        messageId: Uuid,
+        enabled: Boolean,
+    ) {
+        withLoadedSession<Unit>(conversationId) { session ->
+            synchronized(session) {
+                check(session.getJob() == null) {
+                    context.getString(R.string.chat_page_compress_blocked_generating)
+                }
+                val updated = session.tryUpdate { conversation ->
+                    val node = conversation.getMessageNodeByMessageId(messageId)
+                        ?: return@tryUpdate null
+                    val message = node.messages.firstOrNull { it.id == messageId }
+                        ?: return@tryUpdate null
+                    // 不是检查点就什么都不做
+                    if (!message.isContextCheckpoint) return@tryUpdate null
+                    if (message.checkpointEnabled == enabled) return@tryUpdate null
+                    conversation.upsertMessage(node.id, message.copy(checkpointEnabled = enabled))
+                }
+                if (updated == null) return@withLoadedSession
+            }
+            session.flush()
+            dispatchInbox(conversationId)
         }
     }
 

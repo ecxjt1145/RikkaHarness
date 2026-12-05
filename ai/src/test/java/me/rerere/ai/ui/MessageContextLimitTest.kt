@@ -191,6 +191,43 @@ class MessageContextLimitTest {
         assertEquals(messages.subList(24, 30), messages.limitContext(10))
     }
 
+    /**
+     * 停用的检查点不参与请求组装, 因此也不能当作截断锚点: 没有启用的检查点时退回按条数截断
+     */
+    @Test
+    fun `limitContext should ignore a disabled checkpoint as the anchor`() {
+        val messages = createTestMessages(10).withCheckpointsAt(2).mapIndexed { index, message ->
+            if (index == 2) message.copy(checkpointEnabled = false) else message
+        }
+
+        // limit <= 0 时按条数截断直接原样返回
+        assertEquals(messages, messages.limitContext(0))
+        assertEquals(messages, messages.limitContext(-1))
+
+        // 有上限时退回普通截断: 不再强制保留停用的检查点。
+        // limit=4 时 target=2、stride=2, 截断点落在下标 8, 结果就是最后两条
+        val limited = messages.limitContext(4)
+        assertEquals(messages.subList(8, 10), limited)
+        assertTrue(limited.none { it == messages[2] })
+    }
+
+    /**
+     * 启用的检查点在停用的检查点之前: 锚点必须取启用的那个
+     */
+    @Test
+    fun `limitContext should anchor on the enabled checkpoint before a disabled one`() {
+        val messages = createTestMessages(12)
+            .withCheckpointsAt(2, 8)
+            .mapIndexed { index, message ->
+                if (index == 8) message.copy(checkpointEnabled = false) else message
+            }
+
+        // 锚点 = 2, 之后有 9 条, limit=0 保留全部 9 条
+        assertEquals(messages.subList(2, 12), messages.limitContext(0))
+        // 锚点 = 8 的话结果会是 subList(8, 12), 这里明确排除
+        assertTrue(messages.limitContext(0).first() == messages[2])
+    }
+
     private fun List<UIMessage>.withCheckpointsAt(vararg indices: Int): List<UIMessage> =
         mapIndexed { index, message -> message.copy(isContextCheckpoint = index in indices) }
 

@@ -313,7 +313,7 @@ private const val CONTINUATION_HINT =
  * 否则它会把摘要当成用户发来的内容去回应。
  */
 internal fun List<UIMessage>.withContinuationHint(): List<UIMessage> {
-    val index = indexOfLast { it.isContextCheckpoint }
+    val index = indexOfLast { it.isContextCheckpoint && it.checkpointEnabled }
     if (index < 0 || getOrNull(index + 1)?.role == MessageRole.USER) return this
     val checkpoint = this[index]
     return toMutableList().also {

@@ -36,6 +36,9 @@ data class UIMessage(
     val translation: String? = null,
     // 压缩检查点：此消息是它之前全部历史的摘要，组装请求时从最后一个检查点开始取
     val isContextCheckpoint: Boolean = false,
+    // 压缩检查点是否参与请求组装。停用后，该检查点不再截断历史，其之前的消息会重新发送给模型。
+    // 只在 isContextCheckpoint = true 时有意义。
+    val checkpointEnabled: Boolean = true,
     // 请求期间生成的内部消息；该标记仅在内存中使用
     @Transient
     val isSynthetic: Boolean = false,
@@ -193,7 +196,7 @@ private const val CONTEXT_KEEP_RATIO = 0.5f
  * @param limit 触发截断的消息条数上限, 小于等于 0 表示不限制
  */
 fun List<UIMessage>.limitContext(limit: Int): List<UIMessage> {
-    val checkpointIndex = indexOfLast { it.isContextCheckpoint }
+    val checkpointIndex = indexOfLast { it.isContextCheckpoint && it.checkpointEnabled }
     if (checkpointIndex < 0) return limitMessageCount(limit)
     return listOf(this[checkpointIndex]) + subList(checkpointIndex + 1, size).limitMessageCount(limit)
 }
