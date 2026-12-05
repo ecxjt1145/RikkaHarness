@@ -1,27 +1,24 @@
-package me.rerere.rikkahub.ui.pages.chat
+package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,147 +28,44 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.rerere.ai.core.MessageRole
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowUpRight01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.CheckpointEntry
 import me.rerere.rikkahub.data.model.CheckpointStatus
-import me.rerere.rikkahub.data.model.checkpointEntries
-import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
-import me.rerere.ui.components.RikkaConfirmDialog
-import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 
-private const val PREVIEW_LINES = 3
+internal const val PREVIEW_LINES = 3
 
 /**
- * 压缩历史：列出会话里的每一个压缩检查点，可启用/停用或删除。
- * 只有最后一个启用的检查点真正决定发给模型的历史从哪里开始。
+ * 停用最后一个生效中的检查点时要先警告：完整历史会直接发给模型。
+ * 页面和对话框共用这一份判断。
  */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CompressionHistoryPage(
-    id: String,
-    vm: CompressionHistoryVM = koinViewModel(parameters = { parametersOf(id) }),
-) {
-    val conversation by vm.conversation.collectAsStateWithLifecycle()
-    val generating by vm.isGenerating.collectAsStateWithLifecycle()
-    val entries = remember(conversation.messageNodes) {
-        conversation.currentMessages.checkpointEntries()
-    }
-    // 只允许停用一次最后一个启用的检查点：确认框里要说清楚后果
-    var pendingDisable by remember { mutableStateOf<CheckpointEntry?>(null) }
-    var pendingDelete by remember { mutableStateOf<CheckpointEntry?>(null) }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.chat_page_compress_history)) },
-                navigationIcon = { BackButton() },
-            )
-        }
-    ) { innerPadding ->
-        if (entries.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.chat_page_compress_history_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            return@Scaffold
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = innerPadding.calculateTopPadding() + 8.dp,
-                bottom = innerPadding.calculateBottomPadding() + 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            itemsIndexed(entries, key = { _, entry -> entry.message.id }) { index, entry ->
-                CheckpointCard(
-                    ordinal = index + 1,
-                    entry = entry,
-                    generating = generating,
-                    onToggle = { enabled ->
-                        val activeCount = entries.count { it.status != CheckpointStatus.DISABLED }
-                        // 停用最后一个生效的检查点时先警告：完整历史会直接发给模型
-                        if (!enabled && entry.status == CheckpointStatus.ACTIVE && activeCount == 1) {
-                            pendingDisable = entry
-                        } else {
-                            vm.setCheckpointEnabled(entry.message.id, enabled)
-                        }
-                    },
-                    onDelete = { pendingDelete = entry },
-                )
-            }
-        }
-    }
-
-    pendingDisable?.let { entry ->
-        RikkaConfirmDialog(
-            show = true,
-            title = stringResource(R.string.chat_page_compress_disable_last_title),
-            confirmText = stringResource(R.string.confirm),
-            dismissText = stringResource(R.string.cancel),
-            onConfirm = {
-                pendingDisable = null
-                vm.setCheckpointEnabled(entry.message.id, false)
-            },
-            onDismiss = { pendingDisable = null },
-            text = {
-                Text(stringResource(R.string.chat_page_compress_disable_last_message))
-            },
-        )
-    }
-
-    pendingDelete?.let { entry ->
-        RikkaConfirmDialog(
-            show = true,
-            title = stringResource(R.string.chat_page_compress_delete_confirm_title),
-            confirmText = stringResource(R.string.delete),
-            dismissText = stringResource(R.string.cancel),
-            onConfirm = {
-                pendingDelete = null
-                vm.deleteCheckpoint(entry.message.id)
-            },
-            onDismiss = { pendingDelete = null },
-            text = {
-                Text(stringResource(R.string.chat_page_compress_delete_confirm_message))
-            },
-        )
-    }
-}
+internal fun requiresDisableConfirmation(
+    entries: List<CheckpointEntry>,
+    entry: CheckpointEntry,
+): Boolean = entry.status == CheckpointStatus.ACTIVE &&
+    entries.count { it.status != CheckpointStatus.DISABLED } == 1
 
 @Composable
-private fun CheckpointCard(
+internal fun CheckpointCard(
     ordinal: Int,
     entry: CheckpointEntry,
     generating: Boolean,
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
+    onJumpToMessage: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable(entry.message.id) { mutableStateOf(false) }
     val summary = remember(entry.message) { entry.message.toText() }
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
@@ -198,6 +92,15 @@ private fun CheckpointCard(
                 CheckpointStatusChip(status = entry.status)
             }
 
+            if (entry.coveredFirstExcerpt != null) {
+                CoveredRangeBlock(
+                    firstExcerpt = entry.coveredFirstExcerpt,
+                    firstRole = entry.coveredFirstRole,
+                    lastExcerpt = entry.coveredLastExcerpt,
+                    lastRole = entry.coveredLastRole,
+                )
+            }
+
             Text(
                 text = stringResource(
                     R.string.chat_page_compress_covered_summary,
@@ -222,6 +125,24 @@ private fun CheckpointCard(
                 )
                 TextButton(onClick = { expanded = true }) {
                     Text(stringResource(R.string.chat_page_compress_expand))
+                }
+            }
+
+            if (onJumpToMessage != null) {
+                TextButton(
+                    onClick = onJumpToMessage,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.ArrowUpRight01,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.size(4.dp))
+                    Text(
+                        text = stringResource(R.string.chat_page_compress_jump_to_message),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
             }
 
@@ -253,7 +174,7 @@ private fun CheckpointCard(
 }
 
 @Composable
-private fun CheckpointStatusChip(status: CheckpointStatus) {
+internal fun CheckpointStatusChip(status: CheckpointStatus) {
     val container: androidx.compose.ui.graphics.Color
     val content: androidx.compose.ui.graphics.Color
     val label: String
@@ -263,10 +184,10 @@ private fun CheckpointStatusChip(status: CheckpointStatus) {
             content = MaterialTheme.colorScheme.onPrimaryContainer
             label = stringResource(R.string.chat_page_compress_status_active)
         }
-        CheckpointStatus.OVERRIDDEN -> {
+        CheckpointStatus.INJECTED -> {
             container = MaterialTheme.colorScheme.surfaceContainerHighest
             content = MaterialTheme.colorScheme.onSurfaceVariant
-            label = stringResource(R.string.chat_page_compress_status_overridden)
+            label = stringResource(R.string.chat_page_compress_status_injected)
         }
         CheckpointStatus.DISABLED -> {
             container = MaterialTheme.colorScheme.surfaceContainerHighest
@@ -288,9 +209,86 @@ private fun CheckpointStatusChip(status: CheckpointStatus) {
 }
 
 /** 检查点创建时间，固定成 yyyy-MM-dd HH:mm，不跟随系统格式。 */
-private fun formatCheckpointTime(entry: CheckpointEntry): String {
+internal fun formatCheckpointTime(entry: CheckpointEntry): String {
     val time = entry.message.createdAt
     fun pad(value: Int, width: Int = 2) = value.toString().padStart(width, '0')
     return "${pad(time.year, 4)}-${pad(time.monthNumber)}-${pad(time.dayOfMonth)} " +
         "${pad(time.hour)}:${pad(time.minute)}"
 }
+
+/**
+ * 覆盖区间：让用户认出这段压缩覆盖了哪一段对话。
+ * 左侧 3dp 竖条只是装饰，不参与语义。
+ */
+@Composable
+private fun CoveredRangeBlock(
+    firstExcerpt: String?,
+    firstRole: MessageRole?,
+    lastExcerpt: String?,
+    lastRole: MessageRole?,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    ) {
+        Box {
+            Column(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                RangeRow(
+                    label = stringResource(R.string.chat_page_compress_range_from),
+                    excerpt = firstExcerpt,
+                    role = firstRole,
+                )
+                if (lastExcerpt != null) {
+                    RangeRow(
+                        label = stringResource(R.string.chat_page_compress_range_to),
+                        excerpt = lastExcerpt,
+                        role = lastRole,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.outlineVariant)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RangeRow(
+    label: String,
+    excerpt: String?,
+    role: MessageRole?,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(16.dp),
+        )
+        Text(
+            text = excerpt?.let { coveredRolePrefix(role) + it }.orEmpty(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** 覆盖消息的角色前缀：用户「你：」，其余「助手：」。 */
+private fun coveredRolePrefix(role: MessageRole?): String =
+    if (role == MessageRole.USER) "你：" else "助手："

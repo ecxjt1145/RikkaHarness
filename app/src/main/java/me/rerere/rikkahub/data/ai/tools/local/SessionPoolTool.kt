@@ -23,6 +23,7 @@ import me.rerere.rikkahub.data.sessionpool.SessionPoolMessage
 import me.rerere.rikkahub.data.sessionpool.AutoReturnDecision
 import me.rerere.rikkahub.data.sessionpool.SessionPoolStore
 import me.rerere.rikkahub.data.sessionpool.resolveAutoReturn
+import me.rerere.rikkahub.data.sessionpool.serialName
 import me.rerere.rikkahub.data.sessionpool.memberOf
 import me.rerere.rikkahub.data.sessionpool.sessionPoolOf
 import me.rerere.rikkahub.service.ChatService
@@ -134,11 +135,13 @@ private fun buildSessionPoolSendTool(
         mode='passive': the message is stored and the receiver must call session_pool_receive to read it.
         mode='active': the message is also injected into the receiver conversation as a session-pool notice
         and starts a new turn there (like a user message, but marked as coming from another session).
-        return_to_sender is kept for compatibility but IGNORED: the pool's auto-return policy always wins. 'default' follows the pool setting (current pool default: ${
-            if (settingsStore.settingsFlow.value.sessionPoolOf(conversationId)?.autoReturnEnabled == true) "ON" else "OFF"
-        }); 'on' asks the receiver to automatically send its final answer back after finishing; 'off' disables it.
-        auto_return_mode controls how that auto-return is delivered: 'inherit' follows the original mode of this message,
-        'active' injects a notice and starts a turn in the sender, 'passive' stores it silently (the sender must read it).
+        return_to_sender asks the receiver to send its final answer back: 'on' requests a return,
+        'default' and 'off' do not. auto_return_mode controls delivery ('active' wakes the sender,
+        'passive' stores silently). When the pool policy is FORCED_NONE / FORCED_PASSIVE / FORCED_ACTIVE
+        this parameter is ignored and the pool's mode wins. Current pool policy: ${
+            settingsStore.settingsFlow.value.sessionPoolOf(conversationId)
+                ?.effectiveAutoReturnPolicy()?.serialName ?: AutoReturnPolicy.NOT_FORCED.serialName
+        }.
     """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
@@ -159,7 +162,11 @@ private fun buildSessionPoolSendTool(
                 })
                 put("return_to_sender", buildJsonObject {
                     put("type", "string")
-                    put("description", "default (follow pool setting), on (auto-return the receiver's final answer), off")
+                    put(
+                        "description",
+                        "on requests that the receiver sends its final answer back to you; " +
+                            "default and off do not. Ignored when the pool forces a return mode.",
+                    )
                     putJsonArray("enum") { add("default"); add("on"); add("off") }
                     put("default", "default")
                 })
@@ -215,7 +222,8 @@ private fun buildSessionPoolSendTool(
         val policy = pool.effectiveAutoReturnPolicy()
         // passive 投递永久纯静默：只落盘，不插卡、不拉起
         val canStartTurn = mode == "active"
-        val shouldReturn = policy != AutoReturnPolicy.OFF && canStartTurn
+        // 和运行时同一条决策：强制值看池，NOT_FORCED 看消息自己
+        val shouldReturn = canStartTurn && resolveAutoReturn(pool, message) != AutoReturnDecision.None
         var autoReturnArmed = false
         if (mode == "active") {
             // 主动模式：作为通知注入目标会话，空闲时会主动开一轮（不是真正的 USER 消息）
@@ -233,7 +241,7 @@ private fun buildSessionPoolSendTool(
                 store.markNotified(setOf(message.id), target.conversationId)
             }
             if (posted && canStartTurn) {
-                // 不论 policy 是否为 OFF 都要挂着，错误回传靠它找到待处理消息
+                // 不论要不要回传都要挂着，错误回传靠它找到待处理消息
                 store.setAwaitingReply(setOf(message.id), true)
                 autoReturnArmed = shouldReturn
             }

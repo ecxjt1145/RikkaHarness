@@ -14,6 +14,8 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeEvent
+import me.rerere.rikkahub.data.ai.tools.diffusion.buildRecentChangesSection
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionUnmountReportLine
 
@@ -52,6 +54,9 @@ interface DiffusionToolController {
 
     /** 当前生效预设的 scope 是否包含该条目；只用于解释规则为什么能在 scope 外触发。 */
     fun scopeIncludes(name: String): Boolean = true
+
+    /** 最近的挂载/解挂记录，最旧的在前；报告里用来告诉模型错过什么。 */
+    fun recentDiffusionChanges(): List<DiffusionChangeEvent> = emptyList()
 }
 
 fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
@@ -151,6 +156,10 @@ private suspend fun mountEntry(
         }
         append("\n\n")
         append(mountedStateLine(controller))
+        buildRecentChangesSection(controller.recentDiffusionChanges())?.let {
+            append("\n\n")
+            append(it)
+        }
     }
     return listOf(
         UIMessagePart.Text(
@@ -196,6 +205,10 @@ private suspend fun unmountEntry(
         }
         append("\n\n")
         append(mountedStateLine(controller))
+        buildRecentChangesSection(controller.recentDiffusionChanges())?.let {
+            append("\n\n")
+            append(it)
+        }
     }
     return listOf(
         UIMessagePart.Text(

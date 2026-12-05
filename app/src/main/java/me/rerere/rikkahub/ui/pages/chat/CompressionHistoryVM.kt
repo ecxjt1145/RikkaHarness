@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.ui.pages.chat
 
-import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.SharingStarted
@@ -8,18 +7,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.service.ChatService
 import kotlin.uuid.Uuid
 
 /**
- * 压缩历史页：列出会话里的全部压缩检查点，支持启用/停用和删除。
+ * 压缩记录页：列出会话里的全部压缩检查点，支持启用/停用和删除。
  * 列表始终来自仓库的会话流，不做本地快照，改动后自然刷新。
+ *
+ * 必须在 Koin 里注册（[me.rerere.rikkahub.di.viewModelModule]），否则 koinViewModel 会崩。
  */
 class CompressionHistoryVM(
     id: String,
-    private val context: Application,
     private val chatService: ChatService,
 ) : ViewModel() {
     private val conversationId: Uuid = Uuid.parse(id)
@@ -47,12 +46,6 @@ class CompressionHistoryVM(
         viewModelScope.launch {
             runCatching {
                 chatService.setCheckpointEnabled(conversationId, messageId, enabled)
-            }.onFailure { error ->
-                chatService.addError(
-                    error = error,
-                    conversationId = conversationId,
-                    title = context.getString(R.string.error_title_operation),
-                )
             }
         }
     }
@@ -61,12 +54,22 @@ class CompressionHistoryVM(
         viewModelScope.launch {
             runCatching {
                 chatService.deleteMessage(conversationId, messageId, failIfMissing = false)
-            }.onFailure { error ->
-                chatService.addError(
-                    error = error,
-                    conversationId = conversationId,
-                    title = context.getString(R.string.error_title_operation),
-                )
+            }
+        }
+    }
+
+    fun adoptLegacySummary(messageId: Uuid) {
+        viewModelScope.launch {
+            runCatching {
+                chatService.adoptLegacySummary(conversationId, messageId)
+            }
+        }
+    }
+
+    fun adoptAllLegacySummaries() {
+        viewModelScope.launch {
+            runCatching {
+                chatService.adoptAllLegacySummaries(conversationId)
             }
         }
     }

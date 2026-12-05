@@ -198,16 +198,27 @@ internal class AgentLoop(
             ToolApprovalState.Pending -> error("Tool ${tool.toolCallId} is still waiting for approval")
         }
 
-    private suspend fun runTool(tool: UIMessagePart.Tool): List<UIMessagePart> = try {
-        val definition = findTool(tool.toolName) ?: error("Tool ${tool.toolName} not found")
-        val args = runCatching { json.parseToJsonElement(tool.input.ifBlank { "{}" }) }
-            .getOrElse { error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}") }
-        definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
-    } catch (e: CancellationException) {
-        // 取消必须向上传播，否则停止生成会被误报为工具执行错误
-        throw e
-    } catch (e: Throwable) {
-        errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
+    private suspend fun runTool(tool: UIMessagePart.Tool): List<UIMessagePart> {
+        val definition = findTool(tool.toolName)
+        if (definition == null) {
+            // 不存在和被关掉在这一层无法区分：禁用的工具根本不在 activeTools 里
+            return errorOutput(toolUnavailableMessage(tool.toolName, activeTools.map { it.name }))
+        }
+        return try {
+            val args = runCatching { json.parseToJsonElement(tool.input.ifBlank { "{}" }) }
+                .getOrElse { error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}") }
+            definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
+        } catch (e: CancellationException) {
+            // 超时本身也是 CancellationException；其余取消必须向上传播，
+            // 否则停止生成会被误报成工具执行错误
+            if (isTimeoutFailure(e)) errorOutput(toolTimeoutMessage(tool.toolName)) else throw e
+        } catch (e: Throwable) {
+            if (isTimeoutFailure(e)) {
+                errorOutput(toolTimeoutMessage(tool.toolName))
+            } else {
+                errorOutput(toolFailureMessage(tool.toolName, e))
+            }
+        }
     }
 
     private fun findTool(name: String) = activeTools.find { it.name == name }

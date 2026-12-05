@@ -66,6 +66,7 @@ import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.withConversation
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.message.ChatMessage
+import me.rerere.rikkahub.ui.components.message.ChatMessageToolChangeNotice
 import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
@@ -354,6 +355,14 @@ private fun ChatListNormal(
                 key = { index, item -> item.id },
             ) { index, node ->
                 Column {
+                    // 工具变化说明挂在所属的用户消息上方，跟着这一轮走
+                    val toolChangeNotice = node.currentMessage.toolChangeNotice
+                    if (toolChangeNotice.isNotEmpty()) {
+                        ChatMessageToolChangeNotice(
+                            text = toolChangeNotice,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     ListSelectableItem(
                         key = node.id,
                         onSelectChange = {

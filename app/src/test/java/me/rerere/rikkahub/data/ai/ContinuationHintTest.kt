@@ -36,6 +36,39 @@ class ContinuationHintTest {
         assertSame(messages, messages.withContinuationHint())
     }
 
+    /**
+     * 多条检查点同时注入时（limitContext 的输出），提示只加在最后一条后面，
+     * 更早的检查点保持原样
+     */
+    @Test
+    fun `only the last of several injected checkpoints gets the hint`() {
+        val first = UIMessage.user("older summary").copy(isContextCheckpoint = true)
+        val second = UIMessage.user("newest summary").copy(isContextCheckpoint = true)
+        // limitContext 之后紧跟的是助手回复（一轮中途压缩的典型形状）
+        val messages = listOf(first, second, reply, UIMessage.user("next"))
+
+        val result = messages.withContinuationHint()
+
+        assertEquals(1, result[0].texts().size)
+        assertEquals("older summary", result[0].texts().single())
+        assertEquals(2, result[1].texts().size)
+        assertEquals("newest summary", result[1].texts().first())
+        // 尾巴原样
+        assertEquals(messages.drop(2), result.drop(2))
+    }
+
+    /**
+     * 最后一条注入的检查点后面本来就是用户消息：不加提示
+     */
+    @Test
+    fun `several injected checkpoints followed by a user message are left alone`() {
+        val first = UIMessage.user("older summary").copy(isContextCheckpoint = true)
+        val second = UIMessage.user("newest summary").copy(isContextCheckpoint = true)
+        val messages = listOf(first, second, UIMessage.user("next"))
+
+        assertSame(messages, messages.withContinuationHint())
+    }
+
     @Test
     fun `messages without a checkpoint are left alone`() {
         val messages = listOf(UIMessage.user("hi"), reply)

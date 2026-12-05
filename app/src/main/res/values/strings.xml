@@ -299,6 +299,7 @@
   <string name="code_block_expand">Expand</string>
   <string name="code_block_preview">Preview</string>
   <string name="collapse_translation">Collapse Translation</string>
+  <string name="done">Done</string>
   <string name="confirm">Confirm</string>
   <string name="confirm_delete">Confirm Delete</string>
   <string name="copied">Copied</string>
@@ -1538,7 +1539,7 @@
   <string name="search_picker_status_off">Turned off</string>
   <string name="search_picker_off_description">The model answers only from what it already knows and will not access the web.</string>
   <string name="chat_page_compress_checkpoint_title">Earlier messages compressed into a summary</string>
-  <string name="chat_page_compress_checkpoint_hint">Messages above this line are no longer sent to the model; this summary replaces them. Delete the summary to send the full history again.</string>
+  <string name="chat_page_compress_checkpoint_hint">Messages above the last enabled summary are no longer sent to the model. Earlier enabled summaries are still injected; switch a summary off to stop sending it.</string>
   <string name="chat_page_compress_blocked_generating">Stop the generation before compressing the context</string>
   <string name="chat_page_compress_nothing_to_compress">No new messages to compress since the last summary</string>
   <string name="chat_page_compress_keep_recent">Keep recent messages</string>
@@ -1929,12 +1930,12 @@
   <string name="session_pool_page_member_left">Left the pool</string>
   <string name="session_pool_page_restore_member">Restore member</string>
   <string name="session_pool_page_auto_return">Auto return (default)</string>
-  <string name="session_pool_page_auto_return_force">Force default auto return</string>
+  <string name="session_pool_page_auto_return_force">Force return setting</string>
   <string name="session_pool_page_auto_return_force_desc">When on, always follow the mode selected below, ignoring per-message parameters</string>
   <string name="session_pool_page_auto_return_policy">Auto return</string>
-  <string name="session_pool_page_auto_return_policy_note">Overrides any per-message parameter</string>
-  <string name="session_pool_page_auto_return_policy_off">Off</string>
-  <string name="session_pool_page_auto_return_policy_off_desc">Never return results; the sender must read them manually</string>
+  <string name="session_pool_page_auto_return_forced_none">No return</string>
+  <string name="session_pool_page_auto_return_forced_none_desc">Nothing is returned; the sender must read it themselves</string>
+  <string name="session_pool_page_auto_return_not_forced_hint">Only messages with return_to_sender: "on" come back</string>
   <string name="session_pool_page_auto_return_forced_passive">Forced silent</string>
   <string name="session_pool_page_auto_return_forced_passive_desc">Return silently after completion; stored without waking the sender</string>
   <string name="session_pool_page_auto_return_forced_active">Forced active</string>
@@ -2023,10 +2024,11 @@
   <string name="backup_page_import_deepseek_complete">DeepSeek import complete</string>
   <string name="backup_page_import_deepseek_summary">Conversations imported: %1$d\nExisting conversations skipped: %2$d\nEmpty conversations skipped: %3$d\nAttachments missing from the export or unable to be imported: %4$d. Their file names have been kept as placeholders.</string>
   <string name="backup_page_import_deepseek_missing_attachment">[Attachment missing from the export or unable to be imported: %1$s]</string>
-  <string name="chat_page_compress_history">Compression history</string>
+  <string name="chat_page_compress_history">Compression records</string>
   <string name="chat_page_compress_history_empty">No compression checkpoints yet</string>
-  <string name="chat_page_compress_status_active">Active</string>
-  <string name="chat_page_compress_status_overridden">Overridden</string>
+  <string name="chat_page_compress_background">Background</string>
+  <string name="chat_page_compress_status_active">Injects + truncates</string>
+  <string name="chat_page_compress_status_injected">Injected</string>
   <string name="chat_page_compress_status_disabled">Disabled</string>
   <string name="chat_page_compress_covered_summary">%1$d messages covered · %2$d chars</string>
   <string name="chat_page_compress_disable_last_title">Disable the last checkpoint?</string>
@@ -2035,4 +2037,17 @@
   <string name="chat_page_compress_delete_confirm_message">This cannot be undone; the summary will be lost.</string>
   <string name="chat_page_compress_expand">View</string>
   <string name="chat_page_compress_collapse">Collapse</string>
+  <string name="chat_page_compress_records_count">%1$d</string>
+  <string name="chat_page_compress_view_records">View records</string>
+  <string name="chat_page_compress_search_hint">Search summaries</string>
+  <string name="chat_page_compress_range_from">From</string>
+  <string name="chat_page_compress_range_to">To</string>
+  <string name="chat_page_compress_jump_to_message">Jump to message</string>
+  <string name="chat_page_compress_legacy_title">Unmanaged summaries</string>
+  <string name="chat_page_compress_legacy_count">%1$d items · %2$s chars</string>
+  <string name="chat_page_compress_legacy_desc">These messages contain compression summaries but were never tagged, so they cannot be managed. Adopting turns them into summary dividers you can toggle and delete.</string>
+  <string name="chat_page_compress_legacy_adopt">Adopt</string>
+  <string name="chat_page_compress_legacy_adopt_all">Adopt all (%1$d)</string>
+  <string name="chat_page_tool_change_notice_title">Tool list changed</string>
+  <string name="chat_page_tool_change_notice_hint">The tools available to the model changed before this turn. Open to see what was added or removed.</string>
 </resources>

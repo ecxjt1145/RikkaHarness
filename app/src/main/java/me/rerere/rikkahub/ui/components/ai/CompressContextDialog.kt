@@ -42,7 +42,9 @@ import me.rerere.rikkahub.R
 @Composable
 fun CompressContextDialog(
     onDismiss: () -> Unit,
-    onConfirm: (additionalPrompt: String, keepRecentMessages: Int) -> Job
+    onConfirm: (additionalPrompt: String, keepRecentMessages: Int) -> Job,
+    hasCheckpoints: Boolean,
+    onOpenRecords: () -> Unit,
 ) {
     var additionalPrompt by remember { mutableStateOf("") }
     // 默认全部压缩，请求前缀与对话一致，缓存命中最好
@@ -156,26 +158,43 @@ fun CompressContextDialog(
         },
         confirmButton = {
             if (isLoading) {
-                TextButton(onClick = {
-                    currentJob?.cancel()
-                    currentJob = null
-                }) {
-                    Text(stringResource(R.string.cancel))
+                // 同一个占满整行的 Row：否则「后台」和「取消」会被 FlowRow 挤到第二行
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        // 只关对话框，不取消任务：压缩继续在 appScope 上跑
+                        onDismiss()
+                    }) {
+                        Text(stringResource(R.string.chat_page_compress_background))
+                    }
+                    TextButton(onClick = {
+                        currentJob?.cancel()
+                        currentJob = null
+                    }) {
+                        Text(stringResource(R.string.cancel))
+                    }
                 }
             } else {
-                TextButton(onClick = {
-                    currentJob = onConfirm(additionalPrompt, keepRecentMessages)
-                }) {
-                    Text(stringResource(R.string.confirm))
+                // M3 把两个按钮槽塞进一个 wrap-content 的 FlowRow，只有单个占满整行的子项
+                // 才能让「查看记录」落到最左；拆到 dismiss 槽里会被挤到第二行。
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    if (hasCheckpoints) {
+                        TextButton(onClick = onOpenRecords) {
+                            Text(stringResource(R.string.chat_page_compress_view_records))
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                    TextButton(onClick = {
+                        currentJob = onConfirm(additionalPrompt, keepRecentMessages)
+                    }) {
+                        Text(stringResource(R.string.confirm))
+                    }
                 }
             }
         },
-        dismissButton = {
-            if (!isLoading) {
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-        }
+        dismissButton = {},
     )
 }

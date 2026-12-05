@@ -20,6 +20,7 @@ import me.rerere.ai.ui.limitContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeEvent
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionRuntimeSnapshot
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
@@ -41,6 +42,7 @@ import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.data.model.withToolChangeNotices
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
@@ -109,6 +111,7 @@ class ChatRequestFactory(
         conversation: Conversation,
         onMountedToolsChanged: suspend (Set<String>) -> Unit = {},
         onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit = {},
+        onDiffusionChangeLogChanged: suspend (List<DiffusionChangeEvent>) -> Unit = {},
     ): ChatTurnContext {
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
         val assistant = settings.getAssistantOf(conversation)
@@ -137,11 +140,13 @@ class ChatRequestFactory(
             diffusionPresets = diffusionPresets,
             initialDiffusionMountStates = conversation.config?.diffusionMountStates.orEmpty(),
             initialDiffusionLastAutoUnmount = conversation.config?.diffusionLastAutoUnmount,
+            initialDiffusionChangeLog = conversation.config?.diffusionChangeLog.orEmpty(),
             allowIdleExpiry = !conversation.isAwaitingToolApproval,
             diffusionUserTurnCount = conversation.config?.diffusionUserTurnCount ?: 0,
             anonymousSubagentEnabled = conversation.config?.anonymousSubagentEnabled == true,
             onMountedToolsChanged = onMountedToolsChanged,
             onDiffusionStateChanged = onDiffusionStateChanged,
+            onDiffusionChangeLogChanged = onDiffusionChangeLogChanged,
         )
         return ChatTurnContext(
             settings = settings,
@@ -271,7 +276,12 @@ class ChatRequestFactory(
             if (system.isNotBlank()) {
                 add(UIMessage.system(prompt = system).copy(isSynthetic = true))
             }
-            addAll(messages.limitContext(assistant.contextMessageLimit).withContinuationHint())
+            // 工具变化说明并进所属的那条用户消息，再走上下文裁剪和续写提示
+            addAll(
+                messages.limitContext(assistant.contextMessageLimit)
+                    .withToolChangeNotices()
+                    .withContinuationHint()
+            )
         }.transforms(
             transformers = inputTransformers,
             context = context,

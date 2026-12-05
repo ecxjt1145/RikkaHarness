@@ -23,6 +23,7 @@ import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.sessionpool.AutoReturnMode
 import me.rerere.rikkahub.data.sessionpool.AutoReturnPolicy
+import me.rerere.rikkahub.data.sessionpool.AutoReturnPolicySerializer
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.PresetThemes
@@ -74,18 +75,24 @@ data class SessionPoolConfig(
     val autoReturnEnabled: Boolean = false,
     /** 池级默认回传投递方式；inherit 表示跟随原消息 mode（旧字段，仅兼容） */
     val autoReturnMode: AutoReturnMode = AutoReturnMode.INHERIT,
-    /** 池级自动回传策略；null = 未设置，按旧字段迁移；显式 OFF 也能关掉 */
-    val autoReturnPolicy: AutoReturnPolicy? = null,
+    /** 池级自动回传策略；NOT_FORCED 表示不强制，由消息自己的参数决定 */
+    @Serializable(with = AutoReturnPolicySerializer::class)
+    val autoReturnPolicy: AutoReturnPolicy = AutoReturnPolicy.NOT_FORCED,
     /** 旧字段：true 等价 NOTICE，保留只读兼容旧数据 */
     val silentNotifyEnabled: Boolean = false,
     /** 静默消息处理方式 */
     val silentNotifyBehavior: SilentNotifyBehavior = SilentNotifyBehavior.SILENT,
 )
 
-/** 旧配置迁移：新字段优先（包括显式 OFF），null 时按旧字段推导 */
+/**
+ * 生效的自动回传策略。
+ *
+ * 新字段是显式的强制值就直接用；否则按旧字段推导，兼容从未重新保存过的池：
+ * 旧开关关着 → 不强制；开着 → 按旧的投递方式映射成对应的强制值。
+ */
 fun SessionPoolConfig.effectiveAutoReturnPolicy(): AutoReturnPolicy {
-    autoReturnPolicy?.let { return it }
-    if (!autoReturnEnabled) return AutoReturnPolicy.OFF
+    if (autoReturnPolicy != AutoReturnPolicy.NOT_FORCED) return autoReturnPolicy
+    if (!autoReturnEnabled) return AutoReturnPolicy.NOT_FORCED
     return when (autoReturnMode) {
         AutoReturnMode.ACTIVE -> AutoReturnPolicy.FORCED_ACTIVE
         AutoReturnMode.PASSIVE -> AutoReturnPolicy.FORCED_PASSIVE

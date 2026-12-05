@@ -22,8 +22,8 @@ android {
         applicationId = "com.rikka.harness"
         minSdk = 26
         targetSdk = 37
-        versionCode = 204
-        versionName = "3.3.0-beta.6"
+        versionCode = 205
+        versionName = "3.3.0-beta.7"
 
         multiDexEnabled = true
         multiDexKeepProguard = file("multidex-keep.pro")
@@ -76,7 +76,7 @@ android {
         release {
             signingConfig = signingConfigs.getByName("release")
             optimization {
-                enable = true
+                enable = false
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

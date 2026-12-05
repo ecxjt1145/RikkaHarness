@@ -52,6 +52,9 @@ import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeActor
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeEvent
+import me.rerere.rikkahub.data.ai.tools.diffusion.appended
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecycleEngine
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionRuntimeSnapshot
 import me.rerere.rikkahub.data.ai.tools.diffusion.incrementDiffusionUserTurn
@@ -65,6 +68,11 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.ConversationConfig
 import me.rerere.rikkahub.data.model.compressionRange
+import me.rerere.rikkahub.data.model.legacySummaryCandidates
+import me.rerere.rikkahub.data.model.baselineToolNamesBefore
+import me.rerere.rikkahub.data.model.withToolChangeContext
+import me.rerere.rikkahub.data.model.lastUserMessageIdBefore
+import me.rerere.rikkahub.data.model.looksLikeLegacySummary
 import me.rerere.rikkahub.data.model.toConversationConfig
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
@@ -332,7 +340,9 @@ class ChatService(
                 latest.copy(
                     sessionPools = latest.sessionPools.map { p ->
                         if (p.id == pool.id) {
-                            p.copy(autoReturnEnabled = false, autoReturnPolicy = AutoReturnPolicy.OFF)
+                            // 熔断表示「停止回传」：用强制关闭，而不是不强制，
+                            // 否则消息级 return_to_sender=on 还能继续触发
+                            p.copy(autoReturnEnabled = false, autoReturnPolicy = AutoReturnPolicy.FORCED_NONE)
                         } else p
                     }
                 )
@@ -440,7 +450,7 @@ class ChatService(
             ?: "Unknown error"
         val errorMode = when (pool.effectiveAutoReturnPolicy()) {
             AutoReturnPolicy.FORCED_ACTIVE -> "active"
-            else -> "passive" // OFF / FORCED_PASSIVE 都静默送达，不拉起对方
+            else -> "passive" // FORCED_NONE / FORCED_PASSIVE / NOT_FORCED 都静默送达，不拉起对方
         }
         if (!sessionPoolStore.tryRecordAutoReturn(pool.id)) {
             sessionPoolStore.markFailed(pending.id, "error_report_hourly_limit")
@@ -1180,10 +1190,6 @@ class ChatService(
                 latest.copy(chatSuggestions = emptyList()).withoutUnresumableToolCalls(untilNode)
             }
 
-            var target = replyTargetOf(conversation, regenerateNodeId)
-            // 接着上一条助手消息写时就是它，否则等第一次输出。要在 createContext 之前换掉，
-            // 它会挂起也可能失败，期间或失败后不能还指着上一轮的回复
-            session.replyMessageId.value = target.continuedMessageId
             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
@@ -1195,7 +1201,19 @@ class ChatService(
                     // 避免挂载时重复写两次会话配置。
                 },
                 onDiffusionStateChanged = { snapshot -> applyDiffusionSnapshot(session, snapshot) },
+                onDiffusionChangeLogChanged = { log -> applyDiffusionChangeLog(session, log) },
             )
+            // 工具列表变化：基线来自历史，重发同一条消息也算得出同一个基线；
+            // 首次请求只记快照不出通知。必须在确定 target.history 之前插好。
+            val conversationForTurn = prepareToolChangeNotice(
+                session = session,
+                conversation = conversation,
+                currentToolNames = turn.toolSession.tools().map { it.name },
+                regenerateNodeId = regenerateNodeId,
+            )
+            var target = replyTargetOf(conversationForTurn, regenerateNodeId)
+            // 接着上一条助手消息写时就是它，否则等第一次输出
+            session.replyMessageId.value = target.continuedMessageId
             senderName = if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {
@@ -1712,6 +1730,15 @@ class ChatService(
                                 diffusionMountStates = snapshot.mountStates,
                                 diffusionLastAutoUnmount = snapshot.lastAutoUnmount
                                     ?: config.diffusionLastAutoUnmount,
+                                // 用户手动挂/摘不经过 ChatToolSession，事件直接写进配置，
+                                // 下次构造会话时并进 changeLog
+                                diffusionChangeLog = config.diffusionChangeLog.appended(
+                                    DiffusionChangeEvent(
+                                        name = toolName,
+                                        mounted = mounted,
+                                        actor = DiffusionChangeActor.USER,
+                                    )
+                                ),
                             )
                         )
                     }
@@ -1745,15 +1772,83 @@ class ChatService(
         }
     }
 
+    /**
+     * 工具列表变化通知。
+     *
+     * 首次请求只把当前工具清单写进 initialToolSnapshot，不发通知；
+     * 之后每次都和历史基线比较，有增减才插一条节点，位置在最后一条用户消息之前。
+     */
+    /**
+     * 工具上下文：把这一轮实际能用的工具清单快照到用户消息上，并据此重算变化通知。
+     *
+     * 快照是唯一标准，通知只是它的展示。基线取上一条用户消息的快照，
+     * 所以重新生成 B 时算的是 A → 新B，而不是 旧B → 新B。
+     */
+    private suspend fun prepareToolChangeNotice(
+        session: ConversationSession,
+        conversation: Conversation,
+        currentToolNames: List<String>,
+        regenerateNodeId: Uuid?,
+    ): Conversation {
+        val userMessageId = conversation.lastUserMessageIdBefore(regenerateNodeId)
+        if (userMessageId == null) {
+            ChatDebugLog.log(context, "toolChange skipped: no user message")
+            return conversation
+        }
+        val sorted = currentToolNames.distinct().sorted()
+        val baseline = conversation.baselineToolNamesBefore(userMessageId)
+        val updated = conversation.withToolChangeContext(userMessageId, sorted)
+        if (updated === conversation) {
+            ChatDebugLog.log(
+                context,
+                "toolChange unchanged n=${sorted.size} baseline=${baseline.size}",
+            )
+            return conversation
+        }
+        val notice = updated.messageNodes
+            .firstOrNull { it.currentMessage.id == userMessageId }
+            ?.currentMessage?.toolChangeNotice
+            .orEmpty()
+        ChatDebugLog.log(
+            context,
+            if (notice.isEmpty()) {
+                "toolChange snapshot recorded n=${sorted.size} baseline=${baseline.size}"
+            } else {
+                "toolChange notice set added=${sorted - baseline.toSet()} " +
+                    "removed=${baseline.toSet() - sorted.toSet()}"
+            },
+        )
+        return session.update { updated }
+    }
+
+    /** 扩散挂载/解挂记录写回会话配置；只是滚动窗口，不触发额外状态变更。 */
+    private suspend fun applyDiffusionChangeLog(
+        session: ConversationSession,
+        changeLog: List<DiffusionChangeEvent>,
+    ) {
+        // config 为 null 时不能直接放弃，
+        // 否则扩散事件流在从没改过设置的老会话里永远记不下来。
+        val settings = settingsStore.awaitLoaded()
+        session.update { latest ->
+            val bound = latest.bindConfig(settings)
+            val config = bound.config ?: return@update latest
+            if (config.diffusionChangeLog == changeLog) bound
+            else bound.copy(config = config.copy(diffusionChangeLog = changeLog))
+        }
+        session.checkpointIfNeeded()
+    }
+
     private suspend fun applyDiffusionSnapshot(
         session: ConversationSession,
         snapshot: DiffusionRuntimeSnapshot,
     ) {
         // 扩散工具挂载/解挂/实际调用时写回会话配置；当前 AgentLoop 的工具列表
         // 由 ChatToolSession 的内存状态驱动，不依赖这次落库。
+        val settings = settingsStore.awaitLoaded()
         session.update { latest ->
-            val config = latest.config ?: return@update latest
-            latest.copy(
+            val bound = latest.bindConfig(settings)
+            val config = bound.config ?: return@update latest
+            bound.copy(
                 config = config.copy(
                     mountedDiffusionTools = snapshot.mountedNames,
                     diffusionMountStates = snapshot.mountStates,
@@ -2069,6 +2164,88 @@ class ChatService(
                     if (!message.isContextCheckpoint) return@tryUpdate null
                     if (message.checkpointEnabled == enabled) return@tryUpdate null
                     conversation.upsertMessage(node.id, message.copy(checkpointEnabled = enabled))
+                }
+                if (updated == null) return@withLoadedSession
+            }
+            session.flush()
+            dispatchInbox(conversationId)
+        }
+    }
+
+    /**
+     * 压缩上下文但不等结果：任务跑在 appScope 上，对话框关掉、离开聊天页都不会中断。
+     * 失败通过 addError 报告。
+     */
+    fun compressConversationDetached(
+        conversationId: Uuid,
+        additionalPrompt: String,
+        keepRecentMessages: Int = 0,
+    ): Job = appScope.launch {
+        compressConversation(conversationId, additionalPrompt, keepRecentMessages)
+            .onFailure {
+                addError(it, conversationId, title = context.getString(R.string.error_title_compress_conversation))
+            }
+    }
+
+    /**
+     * 把一条疑似摘要的消息纳入压缩检查点管理。默认停用：
+     * 不改变发送行为，只是让它出现在压缩记录里并能被启停/删除。
+     */
+    suspend fun adoptLegacySummary(
+        conversationId: Uuid,
+        messageId: Uuid,
+        enabled: Boolean = false,
+    ) {
+        withLoadedSession<Unit>(conversationId) { session ->
+            synchronized(session) {
+                check(session.getJob() == null) {
+                    context.getString(R.string.chat_page_compress_blocked_generating)
+                }
+                val updated = session.tryUpdate { conversation ->
+                    val node = conversation.getMessageNodeByMessageId(messageId)
+                        ?: return@tryUpdate null
+                    val message = node.messages.firstOrNull { it.id == messageId }
+                        ?: return@tryUpdate null
+                    // 会话可能已经变过，执行时再确认一次
+                    if (!message.looksLikeLegacySummary()) return@tryUpdate null
+                    // 只加标记，不插节点、不挪位置
+                    conversation.upsertMessage(
+                        node.id,
+                        message.copy(isContextCheckpoint = true, checkpointEnabled = enabled),
+                    )
+                }
+                if (updated == null) return@withLoadedSession
+            }
+            session.flush()
+            dispatchInbox(conversationId)
+        }
+    }
+
+    /** 一次性把当前所有疑似摘要的消息纳入管理；只落库一次。 */
+    suspend fun adoptAllLegacySummaries(
+        conversationId: Uuid,
+        enabled: Boolean = false,
+    ) {
+        withLoadedSession<Unit>(conversationId) { session ->
+            synchronized(session) {
+                check(session.getJob() == null) {
+                    context.getString(R.string.chat_page_compress_blocked_generating)
+                }
+                val updated = session.tryUpdate { conversation ->
+                    val candidates = conversation.legacySummaryCandidates()
+                    if (candidates.isEmpty()) return@tryUpdate null
+                    // 逐个 upsert，但整批只在这一次 tryUpdate 里完成，只落库一次
+                    candidates.fold(conversation) { acc, candidate ->
+                        val node = acc.getMessageNodeByMessageId(candidate.message.id)
+                            ?: return@fold acc
+                        acc.upsertMessage(
+                            node.id,
+                            candidate.message.copy(
+                                isContextCheckpoint = true,
+                                checkpointEnabled = enabled,
+                            ),
+                        )
+                    }
                 }
                 if (updated == null) return@withLoadedSession
             }

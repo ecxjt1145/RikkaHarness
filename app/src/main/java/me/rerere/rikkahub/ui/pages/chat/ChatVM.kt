@@ -318,11 +318,19 @@ class ChatVM(
         }
     }
 
-    fun handleCompressContext(additionalPrompt: String, keepRecentMessages: Int): Job {
-        return viewModelScope.launch {
-            chatService.compressConversation(_conversationId, additionalPrompt, keepRecentMessages).onFailure {
-                chatService.addError(it, title = context.getString(R.string.error_title_compress_conversation))
-            }
+    fun handleCompressContext(additionalPrompt: String, keepRecentMessages: Int): Job =
+        // 跑在 service 的 appScope 上：对话框关掉、离开聊天页都不会中断压缩
+        chatService.compressConversationDetached(_conversationId, additionalPrompt, keepRecentMessages)
+
+    fun adoptLegacySummary(messageId: Uuid) {
+        viewModelScope.launch {
+            runCatching { chatService.adoptLegacySummary(_conversationId, messageId) }
+        }
+    }
+
+    fun adoptAllLegacySummaries() {
+        viewModelScope.launch {
+            runCatching { chatService.adoptAllLegacySummaries(_conversationId) }
         }
     }
 

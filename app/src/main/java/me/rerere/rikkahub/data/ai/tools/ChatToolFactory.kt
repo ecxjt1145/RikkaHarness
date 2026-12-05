@@ -17,6 +17,12 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionMountState
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionRuntimeSnapshot
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
+import me.rerere.rikkahub.data.ai.tools.diffusion.DIFFUSION_CHANGE_LOG_LIMIT
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeActor
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeEvent
+import me.rerere.rikkahub.data.ai.tools.diffusion.catalogDropEvents
+import me.rerere.rikkahub.data.ai.tools.diffusion.mountEvents
+import me.rerere.rikkahub.data.ai.tools.diffusion.unmountEvents
 import me.rerere.rikkahub.data.ai.tools.diffusion.stableRef
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
@@ -73,12 +79,14 @@ class ChatToolFactory(
         diffusionPresets: List<DiffusionLifecyclePreset> = emptyList(),
         initialDiffusionMountStates: List<DiffusionMountState> = emptyList(),
         initialDiffusionLastAutoUnmount: DiffusionAutoUnmount? = null,
+        initialDiffusionChangeLog: List<DiffusionChangeEvent> = emptyList(),
         allowIdleExpiry: Boolean = true,
         diffusionUserTurnCount: Long = 0,
         isAnonymous: Boolean = false,
         anonymousSubagentEnabled: Boolean = false,
         onMountedToolsChanged: suspend (Set<String>) -> Unit = {},
         onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit = {},
+        onDiffusionChangeLogChanged: suspend (List<DiffusionChangeEvent>) -> Unit = {},
     ): ChatToolSession {
         val session = ChatToolSession(
             settings = settings,
@@ -90,12 +98,14 @@ class ChatToolFactory(
             diffusionPresets = diffusionPresets,
             initialMountStates = initialDiffusionMountStates,
             initialLastAutoUnmount = initialDiffusionLastAutoUnmount,
+            initialDiffusionChangeLog = initialDiffusionChangeLog,
             allowIdleExpiry = allowIdleExpiry,
             diffusionUserTurnCount = diffusionUserTurnCount,
             isAnonymous = isAnonymous,
             anonymousSubagentEnabled = anonymousSubagentEnabled,
             onMountedToolsChanged = onMountedToolsChanged,
             onDiffusionStateChanged = onDiffusionStateChanged,
+            onDiffusionChangeLogChanged = onDiffusionChangeLogChanged,
         )
         session.initialize()
         return session
@@ -171,17 +181,21 @@ class ChatToolFactory(
         private val diffusionPresets: List<DiffusionLifecyclePreset>,
         initialMountStates: List<DiffusionMountState>,
         initialLastAutoUnmount: DiffusionAutoUnmount?,
+        initialDiffusionChangeLog: List<DiffusionChangeEvent>,
         private val allowIdleExpiry: Boolean,
         private val diffusionUserTurnCount: Long,
         private val isAnonymous: Boolean,
         private val anonymousSubagentEnabled: Boolean,
         private val onMountedToolsChanged: suspend (Set<String>) -> Unit,
         private val onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit,
+        private val onDiffusionChangeLogChanged: suspend (List<DiffusionChangeEvent>) -> Unit,
     ) : DiffusionToolController {
         private val mounted = initialMounted.toMutableSet()
         private var mountStates = initialMountStates
         private var lastAutoUnmount: DiffusionAutoUnmount? = initialLastAutoUnmount
         private var lastAutoUnmounts: List<DiffusionAutoUnmount> = emptyList()
+        // 挂载/解挂记录：构造时并入已落库的 USER 事件，之后每次变化都写回
+        private val changeLog = initialDiffusionChangeLog.toMutableList()
         private val inFlightRefs = mutableSetOf<DiffusionEntryRef>()
         private var cachedTools: List<Tool>? = null
         private var lastLifecycleSnapshot: DiffusionRuntimeSnapshot? = null
@@ -212,7 +226,10 @@ class ChatToolFactory(
             // ChatTurnContext 的过程中反向写会话配置，避免发送首条消息时产生
             // 重入/持久化失败导致加载 UI 一闪而过。
             val available = entries().mapTo(LinkedHashSet()) { it.name }
+            // 条目离开扩散目录后被动掉落：记一条 CATALOG 事件，模型才知道工具为什么没了
+            val dropped = mounted.filterNot { it in available }
             mounted.retainAll(available)
+            recordChanges(catalogDropEvents(dropped))
             reconcileLifecycle()
             initialTools = tools()
         }
@@ -232,6 +249,7 @@ class ChatToolFactory(
         }
 
         override suspend fun mount(name: String): Boolean {
+            val wasMounted = name in mounted
             val result = DiffusionLifecycleEngine.mount(
                 presets = if (allowIdleExpiry) diffusionPresets else emptyList(),
                 mountedNames = mounted.toSet(),
@@ -251,6 +269,7 @@ class ChatToolFactory(
                 lastAutoUnmount = result.autoUnmounted.last()
                 lastAutoUnmounts = result.autoUnmounted
             }
+            recordChanges(mountEvents(name = name, wasMounted = wasMounted, autoUnmounted = result.autoUnmounted))
             if (changed) {
                 cachedTools = null
                 onMountedToolsChanged(mounted.toSet())
@@ -274,6 +293,7 @@ class ChatToolFactory(
                 cachedTools = null
                 onMountedToolsChanged(mounted.toSet())
                 onDiffusionStateChanged(snapshot())
+                recordChanges(unmountEvents(name = name, changed = true))
             }
             return changed
         }
@@ -289,6 +309,16 @@ class ChatToolFactory(
         }
 
         override fun lastAutoUnmountEntry(): DiffusionAutoUnmount? = lastAutoUnmount
+
+        override fun recentDiffusionChanges(): List<DiffusionChangeEvent> = changeLog.toList()
+
+        /** 追加事件、按上限裁剪，并写回会话配置。 */
+        private suspend fun recordChanges(events: List<DiffusionChangeEvent>) {
+            if (events.isEmpty()) return
+            events.forEach { changeLog += it }
+            while (changeLog.size > DIFFUSION_CHANGE_LOG_LIMIT) changeLog.removeAt(0)
+            onDiffusionChangeLogChanged(changeLog.toList())
+        }
 
         override fun scopeIncludes(name: String): Boolean {
             val entry = entries().firstOrNull { it.name == name } ?: return true
@@ -323,6 +353,7 @@ class ChatToolFactory(
             if (evaluation.removed.isNotEmpty()) {
                 lastAutoUnmount = evaluation.removed.last()
                 lastAutoUnmounts = evaluation.removed
+                recordChanges(mountEvents(name = "", wasMounted = true, autoUnmounted = evaluation.removed))
             }
             if (!changed) return
             mounted.clear()

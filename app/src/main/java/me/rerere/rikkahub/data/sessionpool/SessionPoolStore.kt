@@ -7,8 +7,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.datastore.SessionPoolConfig
@@ -32,17 +37,61 @@ enum class ReturnToSender {
     OFF,
 }
 
-/** 池级自动回传策略：关闭 / 强制静默 / 强制活跃 */
+/** 会话池的自动回传策略。NOT_FORCED 表示不强制，由消息自己的 return_to_sender 决定。 */
 @Serializable
 enum class AutoReturnPolicy {
-    @SerialName("off")
-    OFF,
+    @SerialName("not_forced")
+    NOT_FORCED,
+
+    @SerialName("forced_none")
+    FORCED_NONE,
 
     @SerialName("forced_passive")
     FORCED_PASSIVE,
 
     @SerialName("forced_active")
     FORCED_ACTIVE,
+}
+
+/** 对外展示/工具描述里用的稳定名字，和持久化值保持一致。 */
+val AutoReturnPolicy.serialName: String
+    get() = when (this) {
+        AutoReturnPolicy.NOT_FORCED -> "not_forced"
+        AutoReturnPolicy.FORCED_NONE -> "forced_none"
+        AutoReturnPolicy.FORCED_PASSIVE -> "forced_passive"
+        AutoReturnPolicy.FORCED_ACTIVE -> "forced_active"
+    }
+
+/**
+ * [AutoReturnPolicy] 的持久化映射。
+ *
+ * 旧数据里的 `"off"` 表示「强制开关当时是关的」，即不强制；直接当 [AutoReturnPolicy.FORCED_NONE]
+ * 会让历史用户重新落回「消息级 return_to_sender 被吞掉」的老 bug，所以显式映射到
+ * [AutoReturnPolicy.NOT_FORCED]。未知值同样退回不强制。
+ */
+object AutoReturnPolicySerializer : KSerializer<AutoReturnPolicy> {
+    override val descriptor = PrimitiveSerialDescriptor("AutoReturnPolicy", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: AutoReturnPolicy) =
+        encoder.encodeString(
+            when (value) {
+                AutoReturnPolicy.NOT_FORCED -> "not_forced"
+                AutoReturnPolicy.FORCED_NONE -> "forced_none"
+                AutoReturnPolicy.FORCED_PASSIVE -> "forced_passive"
+                AutoReturnPolicy.FORCED_ACTIVE -> "forced_active"
+            }
+        )
+
+    override fun deserialize(decoder: Decoder): AutoReturnPolicy =
+        when (decoder.decodeString()) {
+            "forced_none" -> AutoReturnPolicy.FORCED_NONE
+            "forced_passive" -> AutoReturnPolicy.FORCED_PASSIVE
+            "forced_active" -> AutoReturnPolicy.FORCED_ACTIVE
+            // 旧的 "off" 表示「强制开关当时是关的」，即不强制；
+            // 映射成 FORCED_NONE 会让历史用户重新落入「消息级被吞」的 bug。
+            "off" -> AutoReturnPolicy.NOT_FORCED
+            else -> AutoReturnPolicy.NOT_FORCED
+        }
 }
 
 /** 自动回传的投递方式：跟随原消息 / 活跃注入 / 静默存储（旧字段，仅兼容） */
@@ -328,7 +377,10 @@ class SessionPoolStore(private val context: Context) {
 }
 
 /**
- * 三层决策：系统兜底（自动回传/跳数/回传来源）> 消息级覆盖 > 池级默认。
+ * 三层决策，按这个顺序生效：系统兜底（自动回传 / 跳数 / 回传来源）> 池级强制 > 消息级参数。
+ *
+ * 池级只有三个 FORCED_* 值会盖过消息；[AutoReturnPolicy.NOT_FORCED] 时完全由消息自己的
+ * return_to_sender / autoReturnMode 决定。
  */
 sealed interface AutoReturnDecision {
     data object None : AutoReturnDecision
@@ -336,15 +388,34 @@ sealed interface AutoReturnDecision {
     data object Active : AutoReturnDecision
 }
 
-/** 池级策略强制生效，忽略消息级 return_to_sender / autoReturnMode */
+/**
+ * 决定一条池内消息要不要自动回传、以及怎么投递。
+ *
+ * 顺序：
+ * 1. 系统兜底：自动回传、已跳过一次、或本身就是回传回复，一律不回传；
+ * 2. 池级强制：[AutoReturnPolicy.FORCED_NONE] / [AutoReturnPolicy.FORCED_PASSIVE] /
+ *    [AutoReturnPolicy.FORCED_ACTIVE] 直接决定结果，忽略消息级参数；
+ * 3. 消息级：[AutoReturnPolicy.NOT_FORCED] 时读 return_to_sender，
+ *    ON 再按 autoReturnMode 决定投递方式，OFF / DEFAULT 不回传。
+ */
 fun resolveAutoReturn(pool: SessionPoolConfig, message: SessionPoolMessage): AutoReturnDecision {
     if (message.isAutoReply || message.hopCount >= 1 || message.replyToMessageId != null) {
         return AutoReturnDecision.None
     }
     return when (pool.effectiveAutoReturnPolicy()) {
-        AutoReturnPolicy.OFF -> AutoReturnDecision.None
+        AutoReturnPolicy.FORCED_NONE -> AutoReturnDecision.None
         AutoReturnPolicy.FORCED_PASSIVE -> AutoReturnDecision.Passive
         AutoReturnPolicy.FORCED_ACTIVE -> AutoReturnDecision.Active
+        AutoReturnPolicy.NOT_FORCED -> when (message.returnToSender) {
+            ReturnToSender.ON -> when (message.autoReturnMode) {
+                AutoReturnMode.ACTIVE -> AutoReturnDecision.Active
+                AutoReturnMode.PASSIVE -> AutoReturnDecision.Passive
+                AutoReturnMode.INHERIT ->
+                    if (message.mode == "active") AutoReturnDecision.Active
+                    else AutoReturnDecision.Passive
+            }
+            ReturnToSender.OFF, ReturnToSender.DEFAULT -> AutoReturnDecision.None
+        }
     }
 }
 

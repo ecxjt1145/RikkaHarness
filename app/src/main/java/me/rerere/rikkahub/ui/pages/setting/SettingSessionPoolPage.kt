@@ -657,18 +657,23 @@ private fun SessionPoolEditSheet(
                         )
                     }
                     Switch(
-                        checked = autoReturnPolicy != AutoReturnPolicy.OFF,
+                        checked = autoReturnPolicy != AutoReturnPolicy.NOT_FORCED,
                         onCheckedChange = { checked ->
                             autoReturnPolicy = if (checked) {
-                                AutoReturnPolicy.FORCED_PASSIVE
+                                // 打开时默认强制静默；已经在强制档位就保持不变
+                                if (autoReturnPolicy == AutoReturnPolicy.NOT_FORCED) {
+                                    AutoReturnPolicy.FORCED_PASSIVE
+                                } else {
+                                    autoReturnPolicy
+                                }
                             } else {
-                                AutoReturnPolicy.OFF
+                                AutoReturnPolicy.NOT_FORCED
                             }
                         },
                     )
                 }
                 AnimatedVisibility(
-                    visible = autoReturnPolicy != AutoReturnPolicy.OFF,
+                    visible = autoReturnPolicy != AutoReturnPolicy.NOT_FORCED,
                     enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
                     exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
                 ) {
@@ -683,6 +688,7 @@ private fun SessionPoolEditSheet(
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             listOf(
+                                AutoReturnPolicy.FORCED_NONE to R.string.session_pool_page_auto_return_forced_none,
                                 AutoReturnPolicy.FORCED_PASSIVE to R.string.session_pool_page_auto_return_forced_passive,
                                 AutoReturnPolicy.FORCED_ACTIVE to R.string.session_pool_page_auto_return_forced_active,
                             ).forEach { (policy, label) ->
@@ -707,22 +713,38 @@ private fun SessionPoolEditSheet(
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
                         }
                         Text(
                             text = stringResource(
-                                if (autoReturnPolicy == AutoReturnPolicy.FORCED_ACTIVE) {
-                                    R.string.session_pool_page_auto_return_forced_active_desc
-                                } else {
-                                    R.string.session_pool_page_auto_return_forced_passive_desc
+                                when (autoReturnPolicy) {
+                                    AutoReturnPolicy.FORCED_NONE ->
+                                        R.string.session_pool_page_auto_return_forced_none_desc
+                                    AutoReturnPolicy.FORCED_ACTIVE ->
+                                        R.string.session_pool_page_auto_return_forced_active_desc
+                                    else ->
+                                        R.string.session_pool_page_auto_return_forced_passive_desc
                                 }
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+                AnimatedVisibility(
+                    visible = autoReturnPolicy == AutoReturnPolicy.NOT_FORCED,
+                    enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
+                    exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.session_pool_page_auto_return_not_forced_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -977,11 +999,13 @@ private fun SessionPoolEditSheet(
                                     name = name.trim(),
                                     description = description.trim(),
                                     members = members.toList(),
-                                    autoReturnEnabled = autoReturnPolicy != AutoReturnPolicy.OFF,
+                                    autoReturnEnabled = autoReturnPolicy != AutoReturnPolicy.NOT_FORCED,
+                                    // 旧字段写回一个等价的值，旧读者不会看到矛盾状态
                                     autoReturnMode = when (autoReturnPolicy) {
                                         AutoReturnPolicy.FORCED_ACTIVE -> AutoReturnMode.ACTIVE
                                         AutoReturnPolicy.FORCED_PASSIVE -> AutoReturnMode.PASSIVE
-                                        AutoReturnPolicy.OFF -> AutoReturnMode.INHERIT
+                                        AutoReturnPolicy.FORCED_NONE,
+                                        AutoReturnPolicy.NOT_FORCED -> AutoReturnMode.INHERIT
                                     },
                                     autoReturnPolicy = autoReturnPolicy,
                                     silentNotifyBehavior = silentNotifyBehavior,

@@ -57,8 +57,8 @@ fun ChatMessageContextCheckpoint(
         append(stringResource(R.string.chat_page_compress_checkpoint_title))
         when (status) {
             CheckpointStatus.ACTIVE -> Unit
-            CheckpointStatus.OVERRIDDEN ->
-                append(" · ").append(stringResource(R.string.chat_page_compress_status_overridden))
+            CheckpointStatus.INJECTED ->
+                append(" · ").append(stringResource(R.string.chat_page_compress_status_injected))
             CheckpointStatus.DISABLED ->
                 append(" · ").append(stringResource(R.string.chat_page_compress_status_disabled))
         }

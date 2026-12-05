@@ -168,14 +168,31 @@ fun Conversation.lastContextTokens(): Int? {
     return message.contextTokens()
 }
 
-/** 在 [afterNodeId] 节点之后插入压缩检查点；该节点已不存在时返回 null。 */
+/**
+ * 在 [afterNodeId] 节点之后插入压缩检查点；该节点已不存在时返回 null。
+ *
+ * 新摘要已经包含之前所有内容，旧检查点再留在上下文里只会让 token 无限增长，
+ * 所以插入前把已有的启用检查点全部停用，只让新插入的这条生效。
+ * 只改当前选中的那条消息，同一节点的其他分支原样保留，节点顺序和 id 都不动。
+ */
 internal fun Conversation.insertContextCheckpoint(afterNodeId: Uuid, summary: String): Conversation? {
     val index = messageNodes.indexOfFirst { it.id == afterNodeId }
     if (index == -1) return null
     val checkpoint = UIMessage.user(summary).copy(isContextCheckpoint = true).toMessageNode()
+    val disabledOldCheckpoints = messageNodes.map { node ->
+        val current = node.currentMessage
+        if (current.isContextCheckpoint && current.checkpointEnabled) {
+            node.copy(
+                messages = node.messages.toMutableList().also { it[node.selectIndex] = current.copy(checkpointEnabled = false) }
+            )
+        } else {
+            node
+        }
+    }
     return copy(
         messageNodes =
-        messageNodes.subList(0, index + 1) + checkpoint + messageNodes.subList(index + 1, messageNodes.size),
+        disabledOldCheckpoints.subList(0, index + 1) + checkpoint +
+            disabledOldCheckpoints.subList(index + 1, disabledOldCheckpoints.size),
     )
 }
 

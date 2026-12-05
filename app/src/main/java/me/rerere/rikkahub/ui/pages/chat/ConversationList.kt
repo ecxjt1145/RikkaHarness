@@ -3,7 +3,6 @@ package me.rerere.rikkahub.ui.pages.chat
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Forward02
-import me.rerere.hugeicons.stroke.Package01
 import me.rerere.hugeicons.stroke.Pin
 import me.rerere.hugeicons.stroke.PinOff
 import me.rerere.hugeicons.stroke.Refresh01
@@ -90,7 +89,6 @@ fun ColumnScope.ConversationList(
     onPin: (Conversation) -> Unit = {},
     onMoveToAssistant: (Conversation) -> Unit = {},
     onMoveToFolder: (Conversation) -> Unit = {},
-    onOpenCompressionHistory: (Conversation) -> Unit = {},
 ) {
     var hasScrolledToCurrent by remember(current.id) { mutableStateOf(false) }
     // 列表顶部若放了 header，会话项在 LazyColumn 中的位置要往后挪一位
@@ -177,7 +175,6 @@ fun ColumnScope.ConversationList(
                         onPin = onPin,
                         onMoveToAssistant = onMoveToAssistant,
                         onMoveToFolder = onMoveToFolder,
-                        onOpenCompressionHistory = onOpenCompressionHistory,
                         modifier = Modifier.animateItem()
                     )
                 }
@@ -249,7 +246,6 @@ private fun ConversationItem(
     onPin: (Conversation) -> Unit = {},
     onMoveToAssistant: (Conversation) -> Unit = {},
     onMoveToFolder: (Conversation) -> Unit = {},
-    onOpenCompressionHistory: (Conversation) -> Unit = {},
     onClick: (Conversation) -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -342,21 +338,6 @@ private fun ConversationItem(
                     },
                     leadingIcon = {
                         Icon(HugeIcons.Refresh01, null)
-                    }
-                )
-
-                // 抽屉里的会话是轻量实体（没有消息节点），没法在这里判断是否压缩过；
-                // 为了不加额外查询，入口常驻，没压缩过的会话进去看到空状态提示。
-                DropdownMenuItem(
-                    text = {
-                        Text(stringResource(R.string.chat_page_compress_history))
-                    },
-                    onClick = {
-                        onOpenCompressionHistory(conversation)
-                        showDropdownMenu = false
-                    },
-                    leadingIcon = {
-                        Icon(HugeIcons.Package01, null)
                     }
                 )
 

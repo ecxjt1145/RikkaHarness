@@ -351,6 +351,15 @@ private fun ChatPageContent(
         }.orEmpty()
     }
 
+    // 从压缩记录页跳回来：弹回后读走一次性滚动请求，效果同概览页的 onJumpToMessage
+    val pendingScroll by ChatScrollRequest.request.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingScroll) {
+        val target = pendingScroll ?: return@LaunchedEffect
+        if (target.first != conversation.id.toString()) return@LaunchedEffect
+        ChatScrollRequest.consume()
+        chatListState.requestScrollToItem(target.second)
+    }
+
     // 列表滚到标题栏下面时才显示胶囊背景，空页面或在顶部时按钮直接浮在背景上
     // 概览页有自己的列表，切过去后跟着它判断
     val previewListState = rememberLazyListState()
@@ -649,6 +658,10 @@ private fun ChatFilesPickerSheet(
             },
             showCompressDialog = showCompressDialog,
             onShowCompressDialogChange = { showCompressDialog = it },
+            onOpenRecords = {
+                dismissAll()
+                navController.navigate(Screen.ConversationCompression(conversation.id.toString()))
+            },
             onDismiss = { dismissAll() },
             onTakePic = attachmentPickerActions.onTakePicture,
             onPickImage = attachmentPickerActions.onPickImage,

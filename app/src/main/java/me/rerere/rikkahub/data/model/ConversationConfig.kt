@@ -7,6 +7,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeEvent
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionMountState
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
@@ -45,8 +46,12 @@ data class ConversationConfig(
     // 会话级扩散挂载元数据；按稳定 ref 记录，不按显示名猜测
     val diffusionMountStates: List<DiffusionMountState> = emptyList(),
     val diffusionLastAutoUnmount: DiffusionAutoUnmount? = null,
+    /** 最近 20 条扩散挂载/解挂事件，供 diffusion_mode 的报告展示 */
+    val diffusionChangeLog: List<DiffusionChangeEvent> = emptyList(),
     // 用户发起的真实轮数；notice/subagent/压缩步骤不增加
     val diffusionUserTurnCount: Long = 0,
+    /** 会话第一次请求时的工具清单快照；之后的变化都由工具变化通知记录 */
+    val initialToolSnapshot: List<String> = emptyList(),
     /**
      * 会话级匿名子代理开关。默认关闭：只有用户从会话池成员卡片的菜单
      * 手动打开后，宿主 AI 才会看到 anonymous_* 工具。
@@ -125,6 +130,10 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
                 diffusionLastAutoUnmount = config.diffusionLastAutoUnmount,
                 diffusionUserTurnCount = config.diffusionUserTurnCount,
                 anonymousSubagentEnabled = config.anonymousSubagentEnabled,
+                // 这两个是会话本地的历史记录，重建配置时必须原样带回来，
+                // 否则改一次助手设置（比如 MCP 暴露）就把工具基线冲成空，通知再也发不出来
+                initialToolSnapshot = config.initialToolSnapshot,
+                diffusionChangeLog = config.diffusionChangeLog,
                 systemPromptOverride = config.systemPromptOverride,
                 temperatureOverride = config.temperatureOverride,
                 topPOverride = config.topPOverride,

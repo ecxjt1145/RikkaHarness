@@ -166,10 +166,11 @@ class MessageContextLimitTest {
     }
 
     @Test
-    fun `limitContext should start from the last checkpoint`() {
+    fun `limitContext injects every enabled checkpoint in order then the tail`() {
         val messages = createTestMessages(10).withCheckpointsAt(2, 6)
 
-        assertEquals(messages.subList(6, 10), messages.limitContext(0))
+        // 两个都启用: 都注入, 最后一个同时作为截断点
+        assertEquals(listOf(messages[2], messages[6]) + messages.subList(7, 10), messages.limitContext(0))
     }
 
     /**
@@ -192,40 +193,75 @@ class MessageContextLimitTest {
     }
 
     /**
-     * 停用的检查点不参与请求组装, 因此也不能当作截断锚点: 没有启用的检查点时退回按条数截断
+     * 停用的检查点只是摘要替身, 完全不发送; 它覆盖的原始消息照常发送
      */
     @Test
-    fun `limitContext should ignore a disabled checkpoint as the anchor`() {
+    fun `limitContext drops a disabled checkpoint but keeps the original history`() {
         val messages = createTestMessages(10).withCheckpointsAt(2).mapIndexed { index, message ->
             if (index == 2) message.copy(checkpointEnabled = false) else message
         }
 
-        // limit <= 0 时按条数截断直接原样返回
-        assertEquals(messages, messages.limitContext(0))
-        assertEquals(messages, messages.limitContext(-1))
+        val expected = messages.filterNot { it.isContextCheckpoint }
 
-        // 有上限时退回普通截断: 不再强制保留停用的检查点。
-        // limit=4 时 target=2、stride=2, 截断点落在下标 8, 结果就是最后两条
-        val limited = messages.limitContext(4)
-        assertEquals(messages.subList(8, 10), limited)
-        assertTrue(limited.none { it == messages[2] })
+        assertEquals(expected, messages.limitContext(0))
+        assertEquals(expected, messages.limitContext(-1))
+        // 停用的摘要本身绝不出现
+        assertTrue(expected.none { it == messages[2] })
+        assertEquals(9, expected.size)
     }
 
     /**
-     * 启用的检查点在停用的检查点之前: 锚点必须取启用的那个
+     * 早期启用、后期停用: 只注入启用的那条, 截断点也在它之后, 停用的那条不出现
      */
     @Test
-    fun `limitContext should anchor on the enabled checkpoint before a disabled one`() {
+    fun `limitContext injects the enabled checkpoint and skips the disabled one`() {
         val messages = createTestMessages(12)
             .withCheckpointsAt(2, 8)
             .mapIndexed { index, message ->
                 if (index == 8) message.copy(checkpointEnabled = false) else message
             }
 
-        // 锚点 = 2, 之后有 9 条, limit=0 保留全部 9 条
-        assertEquals(messages.subList(2, 12), messages.limitContext(0))
-        // 锚点 = 8 的话结果会是 subList(8, 12), 这里明确排除
-        assertTrue(messages.limitContext(0).first() == messages[2])
+        val result = messages.limitContext(0)
+
+        assertEquals(messages[2], result.first())
+        // 下标 8 的停用检查点不在结果里
+        assertTrue(result.none { it == messages[8] })
+        // 头部只有一条检查点, 之后是 3..7 和 9..11
+        assertEquals(listOf(messages[2]) + messages.subList(3, 8) + messages.subList(9, 12), result)
+    }
+
+    /**
+     * 全部停用: 一条检查点都不发送, 原始消息全在
+     */
+    @Test
+    fun `limitContext sends no checkpoint at all when every one is disabled`() {
+        val messages = createTestMessages(12)
+            .withCheckpointsAt(2, 8)
+            .mapIndexed { index, message ->
+                if (index == 2 || index == 8) message.copy(checkpointEnabled = false) else message
+            }
+
+        val result = messages.limitContext(0)
+
+        assertTrue(result.none { it.isContextCheckpoint })
+        assertEquals(messages.filterNot { it.isContextCheckpoint }, result)
+        assertEquals(10, result.size)
+    }
+
+    /**
+     * 条数限制只作用于截断点之后, 注入的检查点不占额度
+     */
+    @Test
+    fun `limitContext never counts injected checkpoints against the limit`() {
+        val messages = createTestMessages(40).withCheckpointsAt(2, 6)
+
+        val result = messages.limitContext(10)
+
+        // 头部固定两条检查点
+        assertEquals(listOf(messages[2], messages[6]), result.take(2))
+        // 尾巴仍按滞回策略截断, 不会超过 limit
+        assertTrue("tail=${result.size - 2}", result.size - 2 <= 10)
+        assertEquals(messages.last(), result.last())
     }
 
     private fun List<UIMessage>.withCheckpointsAt(vararg indices: Int): List<UIMessage> =

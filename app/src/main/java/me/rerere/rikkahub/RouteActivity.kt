@@ -106,7 +106,8 @@ import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalPage
 import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.rikkahub.ui.pages.favorite.FavoritePage
 import me.rerere.rikkahub.ui.pages.history.HistoryPage
-import me.rerere.rikkahub.ui.pages.chat.CompressionHistoryPage
+import me.rerere.rikkahub.ui.pages.chat.ChatScrollRequest
+import me.rerere.rikkahub.ui.pages.chat.CompressionRecordsPage
 import me.rerere.rikkahub.ui.pages.imggen.ImageGenPage
 import me.rerere.rikkahub.ui.pages.log.LogPage
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationPage
@@ -382,7 +383,14 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.ConversationCompression> { key ->
-                                CompressionHistoryPage(key.id)
+                                CompressionRecordsPage(
+                                    id = key.id,
+                                    onJumpToNode = { index ->
+                                        // 记录页是独立路由，把滚动请求交给对话页后弹回去
+                                        ChatScrollRequest.post(key.id, index)
+                                        if (backStack.size > 1) backStack.removeLastOrNull()
+                                    },
+                                )
                             }
 
                             entry<Screen.Favorite> {

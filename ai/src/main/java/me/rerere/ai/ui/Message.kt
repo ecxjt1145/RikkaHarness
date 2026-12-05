@@ -39,6 +39,13 @@ data class UIMessage(
     // 压缩检查点是否参与请求组装。停用后，该检查点不再截断历史，其之前的消息会重新发送给模型。
     // 只在 isContextCheckpoint = true 时有意义。
     val checkpointEnabled: Boolean = true,
+    // 这一轮的工具上下文：最近一次为这条消息发起请求时的完整工具清单。
+    // 它是唯一标准 —— 下一轮的变化由「当前清单」和它算出，重生成时也会跟着更新。
+    // 只在 USER 消息上有意义。
+    val toolSnapshot: List<String> = emptyList(),
+    // 相对上一条用户消息的工具上下文算出的变化说明，空串表示没有变化。
+    // 只是 [toolSnapshot] 的展示形态，随消息持久化，重建配置不会丢。
+    val toolChangeNotice: String = "",
     // 请求期间生成的内部消息；该标记仅在内存中使用
     @Transient
     val isSynthetic: Boolean = false,
@@ -190,15 +197,21 @@ private const val CONTEXT_KEEP_RATIO = 0.5f
 /**
  * 截取实际发送给模型的上下文
  *
- * 先丢弃最后一个压缩检查点之前的消息(它们只保留给用户查看), 再按 [limit] 限制条数。
- * 检查点本身是被压缩历史的唯一来源, 始终保留, 条数限制只作用于它之后的消息。
+ * 所有启用中的压缩检查点都按时间顺序注入到请求最前面；其中**最后一个**同时充当截断点，
+ * 它之前的原始消息不再发送（那些内容已经写进摘要里了）。
+ * 停用的检查点只是摘要替身，不发送；它覆盖的原始消息仍在历史里，照常发送。
+ *
+ * 条数限制只作用于截断点之后的消息，注入的检查点不计入。
  *
  * @param limit 触发截断的消息条数上限, 小于等于 0 表示不限制
  */
 fun List<UIMessage>.limitContext(limit: Int): List<UIMessage> {
-    val checkpointIndex = indexOfLast { it.isContextCheckpoint && it.checkpointEnabled }
-    if (checkpointIndex < 0) return limitMessageCount(limit)
-    return listOf(this[checkpointIndex]) + subList(checkpointIndex + 1, size).limitMessageCount(limit)
+    val enabled = indices.filter { this[it].isContextCheckpoint && this[it].checkpointEnabled }
+    // 停用的检查点只是摘要替身，它覆盖的原始消息仍在历史里，不发送
+    if (enabled.isEmpty()) return filterNot { it.isContextCheckpoint }.limitMessageCount(limit)
+    val lastEnabled = enabled.last()
+    return enabled.map { this[it] } +
+        subList(lastEnabled + 1, size).filterNot { it.isContextCheckpoint }.limitMessageCount(limit)
 }
 
 /**

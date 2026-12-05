@@ -276,8 +276,9 @@ class AgentLoopTest {
         val finished = runToEnd(request(tools = tools)).finished()
 
         val output = finished.message.tool("call-1").outputText()
-        assertTrue(output.contains("IllegalStateException"))
-        assertTrue(output.contains("disk full"))
+        // 结构化错误：只保留人话，不再带异常类名和堆栈
+        assertTrue(output.contains("The `broken` tool failed: disk full"))
+        assertFalse(output.contains("IllegalStateException"))
         assertEquals(AgentFinishReason.Completed, finished.reason)
     }
 
@@ -301,7 +302,7 @@ class AgentLoopTest {
         val message = runToEnd(request(tools = tools)).finished().message
 
         assertTrue(message.tool("call-1").outputText().contains("Invalid tool arguments JSON for search"))
-        assertTrue(message.tool("call-2").outputText().contains("Tool missing not found"))
+        assertTrue(message.tool("call-2").outputText().contains("The `missing` tool isn't available"))
         assertFalse(executed)
     }
 

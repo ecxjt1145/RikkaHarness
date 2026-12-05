@@ -316,9 +316,6 @@ fun ChatDrawerContent(
                     conversationToMove = it
                     showMoveToAssistantSheet = true
                 },
-                onOpenCompressionHistory = {
-                    navController.navigate(Screen.ConversationCompression(it.id.toString()))
-                },
                 onMoveToFolder = {
                     conversationToMoveFolder = it
                     showMoveToFolderSheet = true
