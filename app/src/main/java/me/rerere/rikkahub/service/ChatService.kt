@@ -648,18 +648,42 @@ class ChatService(
         return child
     }
 
-    /** 匿名子代理任务完成：只取本任务起始节点之后的 assistant 文本，并回报宿主一次。 */
+    /**
+     * 匿名子代理任务完成：只取本任务起始节点之后的 assistant 文本，写进任务记录。
+     *
+     * 刻意不往宿主会话插任何消息：宿主和用户共用同一条消息流，插进去会和用户的输入混在一起，
+     * 还会在宿主正在跑的那一轮里被读到，看起来像是被主动拉起的。
+     * 宿主想知道结果，只能自己调 anonymous_list / anonymous_result。
+     */
     private suspend fun tryFinishAnonymousTask(session: ConversationSession) {
         val task = anonymousTaskStore.runningForChild(session.id) ?: return
-        if (session.lastFinishReason != AgentFinishReason.Completed) return
-        val content = pickAnonymousResult(session.state.value, task.startNodeId) ?: return
+        val reason = session.lastFinishReason
+        // AwaitingApproval / Paused 之后这一轮还会继续跑，保持 RUNNING 是对的；
+        // Completed / StepLimitReached 都已经结束，必须给出结论，否则任务永远卡在 RUNNING。
+        val finished = reason == AgentFinishReason.Completed ||
+            reason == AgentFinishReason.StepLimitReached
+        if (!finished) return
+        val content = pickAnonymousResult(session.state.value, task.startNodeId)
+        if (content == null) {
+            // 子代理只调了工具、或者停在工具阶段，没有产出任何正文：
+            // 不能就这么返回，否则任务永远停在 RUNNING，列表一直显示「运行中」。
+            // 标记失败，宿主轮询 anonymous_list 时能看到状态和原因。
+            val error = if (reason == AgentFinishReason.StepLimitReached) {
+                "子代理达到步数上限，没有产生文本输出"
+            } else {
+                "子代理没有产生文本输出"
+            }
+            anonymousTaskStore.update(task.id) {
+                it.copy(status = TaskStatus.FAILED, error = error, finishedAt = System.currentTimeMillis())
+            }
+            return
+        }
         anonymousTaskStore.update(task.id) {
             it.copy(status = TaskStatus.DONE, result = content, finishedAt = System.currentTimeMillis())
         }
-        reportAnonymousTask(task.copy(status = TaskStatus.DONE, result = content))
     }
 
-    /** 匿名子代理失败/取消：记录状态并回报宿主。 */
+    /** 匿名子代理失败/取消：只记录状态，同样不往宿主会话插消息。 */
     private suspend fun tryFailAnonymousTask(session: ConversationSession, cause: Throwable) {
         val task = anonymousTaskStore.runningForChild(session.id) ?: return
         val status = if (cause is CancellationException) TaskStatus.CANCELLED else TaskStatus.FAILED
@@ -667,7 +691,6 @@ class ChatService(
         anonymousTaskStore.update(task.id) {
             it.copy(status = status, error = error, finishedAt = System.currentTimeMillis())
         }
-        reportAnonymousTask(task.copy(status = status, error = error))
     }
 
     private fun pickAnonymousResult(conversation: Conversation, startNodeId: Uuid?): String? {
@@ -696,26 +719,6 @@ class ChatService(
             .firstOrNull()
     }
 
-    private suspend fun reportAnonymousTask(task: AnonymousTask) {
-        val result = task.result?.take(400)?.takeIf { it.isNotBlank() }
-            ?: task.error?.take(300)?.takeIf { it.isNotBlank() }
-            ?: return
-        val title = if (task.status == TaskStatus.DONE) {
-            "Anonymous subagent · ${task.title} · 完成"
-        } else {
-            "Anonymous subagent · ${task.title} · 失败"
-        }
-        runCatching {
-            insertSessionPoolNotice(
-                conversationId = task.hostConversationId,
-                notice = UIMessagePart.Notice(
-                    title = title,
-                    text = "$result\n\n完整内容可在匿名会话列表查看。",
-                ),
-            )
-        }.onFailure { Log.w(TAG, "report anonymous task failed", it) }
-        anonymousTaskStore.update(task.id) { it.copy(reported = true) }
-    }
 
     /** 匿名子会话的自定义模式配置；走会话 session，避免生成中内存状态和数据库互相覆盖。 */
     suspend fun updateAnonymousConfig(

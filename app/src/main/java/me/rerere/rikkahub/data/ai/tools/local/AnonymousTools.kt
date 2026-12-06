@@ -186,7 +186,9 @@ private fun buildAnonymousPresetsTool(conversationId: Uuid): Tool = Tool(
 
 private fun buildAnonymousListTool(conversationId: Uuid): Tool = Tool(
     name = "anonymous_list",
-    description = "List anonymous subagent tasks belonging to this conversation (active and archived).",
+    description = "List anonymous subagent tasks belonging to this conversation (active and archived). " +
+        "Subagent completion is NOT pushed into this conversation; poll this tool to see whether a task " +
+        "is still running, finished or failed, then read the answer with anonymous_result.",
     parameters = { InputSchema.Obj(properties = buildJsonObject {}) },
     execute = {
         val store = GlobalContext.get().get<AnonymousTaskStore>()
@@ -214,7 +216,8 @@ private fun buildAnonymousListTool(conversationId: Uuid): Tool = Tool(
 
 private fun buildAnonymousResultTool(conversationId: Uuid): Tool = Tool(
     name = "anonymous_result",
-    description = "Read the result of one anonymous task by task id.",
+    description = "Read the result of one anonymous task by task id. " +
+        "The result is never delivered automatically; call this after anonymous_list shows the task finished.",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {

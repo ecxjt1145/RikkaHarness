@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.ui.pages.anonymous
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -562,7 +566,13 @@ private fun DefaultGenerationCard(
                 )
             },
         ) {
-            AnimatedVisibility(visible = config.defaultTemperature != null) {
+            AnimatedVisibility(
+                visible = config.defaultTemperature != null,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
                 NumberField(
                     value = config.defaultTemperature?.toString().orEmpty(),
                     range = 0f..2f,
@@ -582,7 +592,13 @@ private fun DefaultGenerationCard(
                 )
             },
         ) {
-            AnimatedVisibility(visible = config.defaultTopP != null) {
+            AnimatedVisibility(
+                visible = config.defaultTopP != null,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
                 NumberField(
                     value = config.defaultTopP?.toString().orEmpty(),
                     range = 0f..1f,

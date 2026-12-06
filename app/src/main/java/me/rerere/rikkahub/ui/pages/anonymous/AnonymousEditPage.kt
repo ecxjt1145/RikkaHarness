@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.ui.pages.anonymous
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -162,7 +166,13 @@ fun AnonymousEditPage(childId: String) {
                 )
             }
 
-            AnimatedVisibility(visible = config.customModeEnabled) {
+            AnimatedVisibility(
+                visible = config.customModeEnabled,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     CardGroup {
                         formItem(
@@ -208,7 +218,13 @@ fun AnonymousEditPage(childId: String) {
                                 )
                             },
                         ) {
-                            AnimatedVisibility(visible = config.temperatureOverride != null) {
+                            AnimatedVisibility(
+                visible = config.temperatureOverride != null,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
                                 NumberField(
                                     value = config.temperatureOverride?.toString().orEmpty(),
                                     range = 0f..2f,
@@ -232,7 +248,13 @@ fun AnonymousEditPage(childId: String) {
                                 )
                             },
                         ) {
-                            AnimatedVisibility(visible = config.topPOverride != null) {
+                            AnimatedVisibility(
+                visible = config.topPOverride != null,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
                                 NumberField(
                                     value = config.topPOverride?.toString().orEmpty(),
                                     range = 0f..1f,

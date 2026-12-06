@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -41,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -495,15 +495,33 @@ private fun StaggeredSection(
     content: @Composable () -> Unit,
 ) {
     AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(220, delayMillis = sectionStaggerDelay(index))) +
+        visible = rememberEntrance(visible, sectionStaggerDelay(index)),
+        enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
             slideInVertically(
-                animationSpec = tween(220, delayMillis = sectionStaggerDelay(index)),
+                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                 initialOffsetY = { it / 6 },
             ),
     ) {
         content()
     }
+}
+
+/**
+ * 入场错峰：保留原有的逐条延迟，但曲线统一走 [MaterialTheme.motionScheme] 弹簧，
+ * 不再写死 tween(220)——那和全局的弹簧动画不是同一种手感。
+ */
+@Composable
+private fun rememberEntrance(visible: Boolean, delayMillis: Int): Boolean {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(visible) {
+        if (visible) {
+            delay(delayMillis.toLong())
+            shown = true
+        } else {
+            shown = false
+        }
+    }
+    return shown
 }
 
 private fun sectionStaggerDelay(index: Int): Int = (index * 50).coerceAtMost(180)

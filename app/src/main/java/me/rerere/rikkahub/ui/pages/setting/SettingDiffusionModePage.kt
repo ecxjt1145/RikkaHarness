@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +20,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,10 +89,10 @@ fun SettingDiffusionModePage() {
             if (presets.isEmpty()) {
                 item {
                     AnimatedVisibility(
-                        visible = entrancePlayed,
-                        enter = fadeIn(tween(220, delayMillis = 0)) +
+                        visible = rememberEntrance(entrancePlayed, 0),
+                        enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
                             slideInVertically(
-                                animationSpec = tween(220, delayMillis = 0),
+                                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                                 initialOffsetY = { it / 6 },
                             ),
                         modifier = Modifier.animateItem(),
@@ -116,10 +116,10 @@ fun SettingDiffusionModePage() {
                     key = { _, preset -> preset.id.toString() },
                 ) { index, preset ->
                     AnimatedVisibility(
-                        visible = entrancePlayed,
-                        enter = fadeIn(tween(220, delayMillis = staggerDelay(index))) +
+                        visible = rememberEntrance(entrancePlayed, staggerDelay(index)),
+                        enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
                             slideInVertically(
-                                animationSpec = tween(220, delayMillis = staggerDelay(index)),
+                                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                                 initialOffsetY = { it / 6 },
                             ),
                         modifier = Modifier.animateItem(),
@@ -138,10 +138,10 @@ fun SettingDiffusionModePage() {
 
             item {
                 AnimatedVisibility(
-                    visible = entrancePlayed,
-                    enter = fadeIn(tween(220, delayMillis = 180)) +
+                    visible = rememberEntrance(entrancePlayed, 180),
+                    enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
                         slideInVertically(
-                            animationSpec = tween(220, delayMillis = 180),
+                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                             initialOffsetY = { it / 6 },
                         ),
                     modifier = Modifier.animateItem(),
@@ -216,6 +216,24 @@ private fun DiffusionPresetRow(
             },
         )
     }
+}
+
+/**
+ * 入场错峰：保留原有的逐条延迟，但曲线统一走 [MaterialTheme.motionScheme] 弹簧，
+ * 不再写死 tween(220)——那和全局的弹簧动画不是同一种手感。
+ */
+@Composable
+private fun rememberEntrance(visible: Boolean, delayMillis: Int): Boolean {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(visible) {
+        if (visible) {
+            delay(delayMillis.toLong())
+            shown = true
+        } else {
+            shown = false
+        }
+    }
+    return shown
 }
 
 private fun staggerDelay(index: Int): Int = (index * 50).coerceAtMost(180)

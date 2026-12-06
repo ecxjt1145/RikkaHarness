@@ -69,6 +69,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -165,6 +166,21 @@ class SessionPoolVM(
         }
     }
 
+    /**
+     * 编辑中的草稿。点「子代理设置 / 子代理会话」会跳到独立路由，编辑面板被整个拆掉，
+     * 返回时靠它把未保存的修改原样放回来，否则改了半天的池配置会静默丢失。
+     */
+    private val _editingDraft = MutableStateFlow<SessionPoolConfig?>(null)
+    val editingDraft: StateFlow<SessionPoolConfig?> = _editingDraft.asStateFlow()
+
+    fun stashEditingDraft(pool: SessionPoolConfig) {
+        _editingDraft.value = pool
+    }
+
+    fun clearEditingDraft() {
+        _editingDraft.value = null
+    }
+
     private val _anonymousEnabled = MutableStateFlow<Map<Uuid, Boolean>>(emptyMap())
     val anonymousEnabled: StateFlow<Map<Uuid, Boolean>> = _anonymousEnabled.asStateFlow()
 
@@ -257,6 +273,13 @@ fun SessionPoolManagerSection(
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     var editingPool by remember { mutableStateOf<SessionPoolConfig?>(null) }
+    // 从子代理页面返回时重新打开编辑面板，并把跳走前暂存的草稿放回去
+    LaunchedEffect(Unit) {
+        vm.editingDraft.value?.let { draft ->
+            editingPool = draft
+            vm.clearEditingDraft()
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -388,16 +411,24 @@ fun SessionPoolManagerSection(
         SessionPoolEditSheet(
             pool = pool,
             settings = settings,
-            onDismiss = { editingPool = null },
+            onDismiss = {
+                vm.clearEditingDraft()
+                editingPool = null
+            },
             onSave = { updated ->
                 vm.save(updated)
                 vm.loadAnonymousEnabled(updated.members.map { it.conversationId })
+                vm.clearEditingDraft()
                 editingPool = null
             },
             onDelete = {
                 vm.delete(pool.id)
+                vm.clearEditingDraft()
                 editingPool = null
             },
+            onStashDraft = vm::stashEditingDraft,
+            // 导航前只摘掉面板，不清草稿：草稿已经 stash，返回后还要靠它恢复
+            onCloseForNavigation = { editingPool = null },
             onOpenAnonymous = onOpenAnonymous,
             onOpenAnonymousSettings = onOpenAnonymousSettings,
             anonymousEnabled = anonymousEnabled,
@@ -546,11 +577,23 @@ private fun SessionPoolEditSheet(
     onDelete: () -> Unit,
     onOpenAnonymous: (Uuid) -> Unit = {},
     onOpenAnonymousSettings: (Uuid) -> Unit = {},
+    onStashDraft: (SessionPoolConfig) -> Unit = {},
+    onCloseForNavigation: () -> Unit = {},
     anonymousEnabled: Map<Uuid, Boolean> = emptyMap(),
     onSetAnonymousSubagentEnabled: (Uuid, Boolean) -> Unit = { _, _ -> },
     onLoadAnonymousEnabled: (Collection<Uuid>) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    // ModalBottomSheet 是独立窗口，会把主窗口的导航转场整个挡住；
+    // 直接 navigate 时面板被瞬间销毁，看起来就是「闪一下」。先走完收起动画再跳。
+    fun navigateAfterSheetHidden(navigate: () -> Unit) {
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onCloseForNavigation()
+            navigate()
+        }
+    }
     val isNew = remember(pool.id) { pool.name.isBlank() }
     var name by remember(pool.id) { mutableStateOf(pool.name) }
     var description by remember(pool.id) { mutableStateOf(pool.description) }
@@ -567,6 +610,24 @@ private fun SessionPoolEditSheet(
         mutableStateOf(pool.effectiveSilentNotifyBehavior())
     }
     var errorRes by remember { mutableStateOf<Int?>(null) }
+
+    // 面板里此刻的内容。跳去子代理页面之前存一份，返回后靠它恢复。
+    // 旧字段一起归一化，否则 effectiveXxx() 会从旧值推导出和界面不一致的结果。
+    fun currentDraft() = pool.copy(
+        name = name.trim(),
+        description = description.trim(),
+        members = members.toList(),
+        autoReturnEnabled = autoReturnPolicy != AutoReturnPolicy.NOT_FORCED,
+        autoReturnMode = when (autoReturnPolicy) {
+            AutoReturnPolicy.FORCED_ACTIVE -> AutoReturnMode.ACTIVE
+            AutoReturnPolicy.FORCED_PASSIVE -> AutoReturnMode.PASSIVE
+            AutoReturnPolicy.FORCED_NONE,
+            AutoReturnPolicy.NOT_FORCED -> AutoReturnMode.INHERIT
+        },
+        autoReturnPolicy = autoReturnPolicy,
+        silentNotifyEnabled = silentNotifyBehavior == SilentNotifyBehavior.NOTICE,
+        silentNotifyBehavior = silentNotifyBehavior,
+    )
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -893,14 +954,20 @@ private fun SessionPoolEditSheet(
                                                 text = { Text("子代理设置") },
                                                 onClick = {
                                                     memberMenuOpen = false
-                                                    onOpenAnonymousSettings(member.conversationId)
+                                                    onStashDraft(currentDraft())
+                                                    navigateAfterSheetHidden {
+                                                        onOpenAnonymousSettings(member.conversationId)
+                                                    }
                                                 },
                                             )
                                             DropdownMenuItem(
                                                 text = { Text("子代理会话") },
                                                 onClick = {
                                                     memberMenuOpen = false
-                                                    onOpenAnonymous(member.conversationId)
+                                                    onStashDraft(currentDraft())
+                                                    navigateAfterSheetHidden {
+                                                        onOpenAnonymous(member.conversationId)
+                                                    }
                                                 },
                                             )
                                         }
