@@ -70,8 +70,9 @@ import me.rerere.rikkahub.data.anonymous.AnonymousToolPreset
 import me.rerere.rikkahub.ui.components.ui.LocalToolChipGrid
 import me.rerere.rikkahub.ui.components.ui.ToolChipGrid
 import me.rerere.rikkahub.ui.components.ui.ToolChipItem
-import me.rerere.rikkahub.ui.components.tools.ToolPresetEditor
+import me.rerere.rikkahub.ui.components.tools.ToolPresetEditorDialog
 import me.rerere.rikkahub.ui.components.tools.rememberToolPresetDraft
+import me.rerere.rikkahub.data.ai.tools.buildToolCatalog
 import me.rerere.rikkahub.data.anonymous.anonymousHostConfigFor
 import me.rerere.rikkahub.data.anonymous.capabilitySummary
 import me.rerere.rikkahub.data.anonymous.fromAssistant
@@ -924,27 +925,14 @@ private fun ToolPresetDialog(
     onDismiss: () -> Unit,
     onSave: (AnonymousToolPreset) -> Unit,
 ) {
-    // 编辑状态在 ToolPresetDraft 这个普通类里，弹窗只是它的一种容器。
-    // 想换成整页或侧栏，换掉外面这层即可，ToolPresetEditor 本身不用动。
-    val draft = rememberToolPresetDraft(initial)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (draft.isNew) "新建工具预设" else "编辑工具预设") },
-        text = {
-            ToolPresetEditor(
-                draft = draft,
-                servers = settings.mcpServers,
-                skills = skills,
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onSave(draft.toPreset()) },
-                enabled = draft.name.isNotBlank() && draft.description.isNotBlank(),
-            ) { Text("保存") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+    // 条目和扩散模式页用的是同一个构造器，所以两侧看到的分类树完全一致
+    val assistant = settings.assistants.firstOrNull()
+    val entries = remember(settings, skills) {
+        if (assistant == null) emptyList()
+        else buildToolCatalog(settings, assistant, skills)
+    }
+    val draft = rememberToolPresetDraft(initial, entries)
+    ToolPresetEditorDialog(draft = draft, onDismiss = onDismiss, onSave = onSave)
 }
 
 @Composable

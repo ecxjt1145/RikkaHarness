@@ -44,6 +44,7 @@ import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.tools.toolCatalogItems
 import me.rerere.rikkahub.ui.components.ui.OptionPickerCard
 import me.rerere.rikkahub.ui.components.ui.PickerOption
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
@@ -128,14 +129,18 @@ fun SettingDiffusionModePage() {
 
             when (tab) {
                 DiffusionTab.TOOLS -> {
+                    // 和工具预设对话框共用同一个渲染实现，见 ToolCatalogList.kt
                     toolCatalogItems(
                         entries = entries,
-                        state = catalogState,
+                        query = catalogState.query,
+                        expandedServers = catalogState.expandedServers,
+                        expandedEntries = catalogState.expandedEntries,
+                        onQueryChange = { catalogState.query = it },
+                        onToggleServer = catalogState::toggleServer,
+                        onToggleEntry = catalogState::toggleEntry,
+                        exposureOf = { it.exposure },
                         onSetExposure = pageState::setToolExposure,
-                        onResetInheritance = pageState::resetToolInheritance,
-                        onSetServerExposure = { serverName, exposure ->
-                            serverIdByName[serverName]?.let { pageState.setServerExposure(it, exposure) }
-                        },
+                        footer = "暴露 = 直接给模型；隐藏 = 只在扩散目录里可查；禁用 = 完全不可用。",
                     )
                 }
 
