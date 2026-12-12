@@ -65,6 +65,14 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.buildCatalogEnum
 import me.rerere.rikkahub.data.ai.tools.diffusion.estimateCatalogTokens
 import androidx.compose.ui.Alignment
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogEntry
+import me.rerere.rikkahub.ui.components.ui.SegmentedValueRow
+import me.rerere.rikkahub.ui.components.ui.MenuCaption
+import me.rerere.rikkahub.ui.components.ui.MenuOptionItem
+import me.rerere.rikkahub.ui.components.ui.MenuDivider
+import me.rerere.rikkahub.ui.components.ui.MenuLinkItem
+import me.rerere.hugeicons.stroke.Book01
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 
 private enum class DiffusionTab(val title: String) {
     TOOLS("工具"),
@@ -93,6 +101,7 @@ fun SettingDiffusionModePage() {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     var tab by remember { mutableStateOf(DiffusionTab.TOOLS) }
+    var showGuidePreview by remember { mutableStateOf(false) }
     var entrancePlayed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entrancePlayed = true }
 
@@ -138,7 +147,8 @@ fun SettingDiffusionModePage() {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            // 8dp：M3 卡片之间要有呼吸，2dp 时相邻卡片的圆角会互相抵掉
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (tab) {
                 DiffusionTab.TOOLS -> {
@@ -155,99 +165,97 @@ fun SettingDiffusionModePage() {
                         footer = null,
                     )
 
-                    item(key = "guide-hint") {
-                        Text(
-                            text = "目录工具的描述里写多少引导。这段文字放在工具定义里，" +
-                                "不放进系统提示词——后者参与人格锚定，不该塞功能说明。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 8.dp),
-                        )
+                    // ── 引导强度 ──────────────────────────────────
+                    item(key = "guide") {
+                        SegmentedValueRow(
+                            title = "引导强度",
+                            supporting = "写进工具描述的引导说多少",
+                            value = settings.diffusionGuideStyle.label(),
+                        ) { dismiss ->
+                            MenuCaption("引导强度")
+                            DiffusionGuideStyle.entries.forEach { value ->
+                                MenuOptionItem(
+                                    label = value.label(),
+                                    supporting = value.detail(),
+                                    selected = settings.diffusionGuideStyle == value,
+                                    onClick = {
+                                        pageState.setGuideStyle(value)
+                                        dismiss()
+                                    },
+                                )
+                            }
+                            MenuDivider()
+                            MenuLinkItem(
+                                label = "查看当前引导原文",
+                                icon = HugeIcons.Book01,
+                                onClick = { dismiss(); showGuidePreview = true },
+                            )
+                        }
                     }
 
-                    item(key = "guide-picker") {
-                        OptionPickerCard(
-                            options = DiffusionGuideStyle.entries.map { value ->
-                                PickerOption(value, value.label(), value.detail())
-                            },
-                            selected = settings.diffusionGuideStyle,
-                            onSelect = pageState::setGuideStyle,
-                        )
-                    }
-
-                    item(key = "guide-preview") {
-                        GuidePreviewCard(
-                            style = settings.diffusionGuideStyle,
-                            categories = entries
-                                .mapTo(LinkedHashSet()) { entry ->
-                                    when (entry.group) {
-                                        ToolCatalogGroup.MCP -> entry.subgroup ?: "mcp"
-                                        ToolCatalogGroup.LOCAL -> "local"
-                                        ToolCatalogGroup.SKILL -> "skill"
-                                    }
-                                }
-                                .size,
-                        )
-                    }
-
-                    // ── 目录注入：三个维度各自独立 ──────────────────────
-                    item(key = "catalog-content-hint") {
-                        SectionHint(
+                    // ── 目录注入 ──────────────────────────────────
+                    item(key = "catalog-content") {
+                        SegmentedValueRow(
                             title = "目录内容",
-                            text = "未挂载的工具要不要写进 diffusion_mode 的描述里，让模型一开始就知道有什么。" +
-                                "写进去省掉一次「先查目录」的往返，代价是每轮都付这段 token。",
-                            topPadding = 20.dp,
-                        )
+                            supporting = "未挂载的工具要不要写进请求",
+                            value = settings.diffusionCatalogContent.label(),
+                        ) { dismiss ->
+                            MenuCaption("目录内容")
+                            CatalogContent.entries.forEach { value ->
+                                MenuOptionItem(
+                                    label = value.label(),
+                                    supporting = value.detail(),
+                                    selected = settings.diffusionCatalogContent == value,
+                                    onClick = {
+                                        pageState.setCatalogContent(value)
+                                        dismiss()
+                                    },
+                                )
+                            }
+                        }
                     }
 
-                    item(key = "catalog-content-picker") {
-                        OptionPickerCard(
-                            options = CatalogContent.entries.map { value ->
-                                PickerOption(value, value.label(), value.detail())
-                            },
-                            selected = settings.diffusionCatalogContent,
-                            onSelect = pageState::setCatalogContent,
-                        )
-                    }
-
-                    // 只有选了注入，后面两个维度才有意义
                     if (settings.diffusionCatalogContent != CatalogContent.OFF) {
-                        item(key = "catalog-placement-hint") {
-                            SectionHint(
+                        item(key = "catalog-placement") {
+                            SegmentedValueRow(
                                 title = "写入位置",
-                                text = "描述是散文，模型读起来自然；schema enum 是结构化的，" +
-                                    "模型传错会被挡下，而且只放名字，改摘要不影响它。",
-                                topPadding = 16.dp,
-                            )
+                                supporting = "工具描述 / schema / 系统提示词",
+                                value = settings.diffusionCatalogPlacement.label(),
+                            ) { dismiss ->
+                                MenuCaption("写入位置")
+                                CatalogPlacement.entries.forEach { value ->
+                                    MenuOptionItem(
+                                        label = value.label(),
+                                        supporting = value.detail(),
+                                        selected = settings.diffusionCatalogPlacement == value,
+                                        onClick = {
+                                            pageState.setCatalogPlacement(value)
+                                            dismiss()
+                                        },
+                                    )
+                                }
+                            }
                         }
 
-                        item(key = "catalog-placement-picker") {
-                            OptionPickerCard(
-                                options = CatalogPlacement.entries.map { value ->
-                                    PickerOption(value, value.label(), value.detail())
-                                },
-                                selected = settings.diffusionCatalogPlacement,
-                                onSelect = pageState::setCatalogPlacement,
-                            )
-                        }
-
-                        item(key = "catalog-scope-hint") {
-                            SectionHint(
+                        item(key = "catalog-scope") {
+                            SegmentedValueRow(
                                 title = "覆盖范围",
-                                text = "全部条目最省事但最费 token；每类前 N 条是折中；" +
-                                    "只写分类不写名字不会产生锚点，但模型仍得再查一次。",
-                                topPadding = 16.dp,
-                            )
-                        }
-
-                        item(key = "catalog-scope-picker") {
-                            OptionPickerCard(
-                                options = CatalogScope.entries.map { value ->
-                                    PickerOption(value, value.label(), value.detail())
-                                },
-                                selected = settings.diffusionCatalogScope,
-                                onSelect = pageState::setCatalogScope,
-                            )
+                                supporting = "注入多少条目",
+                                value = settings.diffusionCatalogScope.label(),
+                            ) { dismiss ->
+                                MenuCaption("覆盖范围")
+                                CatalogScope.entries.forEach { value ->
+                                    MenuOptionItem(
+                                        label = value.label(),
+                                        supporting = value.detail(),
+                                        selected = settings.diffusionCatalogScope == value,
+                                        onClick = {
+                                            pageState.setCatalogScope(value)
+                                            dismiss()
+                                        },
+                                    )
+                                }
+                            }
                         }
 
                         if (settings.diffusionCatalogScope == CatalogScope.TOP_N) {
@@ -270,24 +278,26 @@ fun SettingDiffusionModePage() {
                         }
                     }
 
-                    // 检索行为：查不到之后给什么。属于「工具」，不属于「目录」。
-                    item(key = "fallback-hint") {
-                        Text(
-                            text = "检索查不到时的回退方式。三档只影响「查不到」之后给什么，查得到的时候行为一致。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 8.dp),
-                        )
-                    }
-
-                    item(key = "fallback-picker") {
-                        OptionPickerCard(
-                            options = DiffusionSearchFallback.entries.map { value ->
-                                PickerOption(value, value.label(), value.detail())
-                            },
-                            selected = settings.diffusionSearchFallback,
-                            onSelect = pageState::setSearchFallback,
-                        )
+                    // ── 检索回退 ──────────────────────────────────
+                    item(key = "fallback") {
+                        SegmentedValueRow(
+                            title = "检索回退",
+                            supporting = "查不到时给什么",
+                            value = settings.diffusionSearchFallback.label(),
+                        ) { dismiss ->
+                            MenuCaption("检索回退")
+                            DiffusionSearchFallback.entries.forEach { value ->
+                                MenuOptionItem(
+                                    label = value.label(),
+                                    supporting = value.detail(),
+                                    selected = settings.diffusionSearchFallback == value,
+                                    onClick = {
+                                        pageState.setSearchFallback(value)
+                                        dismiss()
+                                    },
+                                )
+                            }
+                        }
                     }
 
                     item(key = "preset-entry") {
@@ -335,6 +345,31 @@ fun SettingDiffusionModePage() {
             }
         }
     }
+    if (showGuidePreview) {
+        AlertDialog(
+            onDismissRequest = { showGuidePreview = false },
+            title = { Text("当前引导原文") },
+            text = {
+                Text(
+                    text = diffusionGuideText(
+                        settings.diffusionGuideStyle,
+                        entries.mapTo(LinkedHashSet()) { entry ->
+                            when (entry.group) {
+                                ToolCatalogGroup.MCP -> entry.subgroup ?: "mcp"
+                                ToolCatalogGroup.LOCAL -> "local"
+                                ToolCatalogGroup.SKILL -> "skill"
+                            }
+                        }.size,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showGuidePreview = false }) { Text("关闭") }
+            },
+        )
+    }
+
 }
 
 private fun DiffusionSearchFallback.label(): String = when (this) {
@@ -377,7 +412,7 @@ private fun GuidePreviewCard(style: DiffusionGuideStyle, categories: Int) {
     if (text.isBlank()) return
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp),
     ) {
         Column(Modifier.padding(12.dp)) {
@@ -534,7 +569,7 @@ private fun CatalogInjectionPreview(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
     ) {
         Column(Modifier.padding(12.dp)) {

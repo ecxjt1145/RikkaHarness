@@ -87,6 +87,7 @@ import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.utils.formatNumber
 import me.rerere.workspace.WorkspaceShellStatus
 import org.koin.compose.koinInject
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
 
 // 顺序决定切换方向：往后是进入下一级，往前是返回
 private enum class FilesPickerPage {
@@ -116,6 +117,10 @@ internal fun FilesPicker(
     onToggleDiffusionPreset: (Uuid) -> Unit = {},
     onClearDiffusionPresets: () -> Unit = {},
     onManageDiffusionPresets: () -> Unit = {},
+    subagentExposure: McpExposure = McpExposure.DISABLED,
+    onSetSubagentExposure: (McpExposure) -> Unit = {},
+    onOpenSubagentSessions: () -> Unit = {},
+    onOpenSubagentSettings: () -> Unit = {},
     onCompressContext: (additionalPrompt: String, keepRecentMessages: Int) -> Job,
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateWorkspaceCwd: (String?) -> Unit,
@@ -186,6 +191,10 @@ internal fun FilesPicker(
                 onToggleDiffusionPreset = onToggleDiffusionPreset,
                 onClearDiffusionPresets = onClearDiffusionPresets,
                 onManageDiffusionPresets = onManageDiffusionPresets,
+                subagentExposure = subagentExposure,
+                onSetSubagentExposure = onSetSubagentExposure,
+                onOpenSubagentSessions = onOpenSubagentSessions,
+                onOpenSubagentSettings = onOpenSubagentSettings,
                 onUpdateAssistant = onUpdateAssistant,
                 onBack = { page = FilesPickerPage.MAIN },
                 onDismissAll = onDismiss,
@@ -498,6 +507,10 @@ private fun ExtensionPickerPage(
     onUpdateAssistant: (Assistant) -> Unit,
     onBack: () -> Unit,
     onDismissAll: () -> Unit,
+    subagentExposure: McpExposure = McpExposure.DISABLED,
+    onSetSubagentExposure: (McpExposure) -> Unit = {},
+    onOpenSubagentSessions: () -> Unit = {},
+    onOpenSubagentSettings: () -> Unit = {},
 ) {
     val navController = LocalNavController.current
 
@@ -524,6 +537,10 @@ private fun ExtensionPickerPage(
             onToggleDiffusionPreset = onToggleDiffusionPreset,
             onClearDiffusionPresets = onClearDiffusionPresets,
             onManageDiffusionPresets = onManageDiffusionPresets,
+            subagentExposure = subagentExposure,
+            onSetSubagentExposure = onSetSubagentExposure,
+            onOpenSubagentSessions = onOpenSubagentSessions,
+            onOpenSubagentSettings = onOpenSubagentSettings,
             modifier = Modifier.weight(1f),
             onNavigateToQuickMessages = {
                 onDismissAll()

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +39,7 @@ import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogEntry
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogGroup
+import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 
 /**
  * 工具目录的唯一渲染实现。
@@ -92,6 +94,8 @@ fun LazyListScope.toolCatalogItems(
                     EntryCard(
                         entry = entry,
                         depth = row.depth,
+                        shape = cardGroupItemShape(row.groupIndex, row.groupCount),
+                        tightenTop = row.tightenTop,
                         expanded = entry.id in expandedEntries,
                         current = exposureOf(entry),
                         options = if (allowHidden && entry.canInherit) {
@@ -152,6 +156,11 @@ private sealed interface CatalogRow {
     data class Entry(
         val entry: ToolCatalogEntry,
         val depth: Int,
+        /** 同一服务器内第几个；用于首/中/末三档圆角。 */
+        val groupIndex: Int = 0,
+        val groupCount: Int = 1,
+        /** 组内相邻的行要把列表间距吃掉，让它们真正连成一片。 */
+        val tightenTop: Boolean = false,
     ) : CatalogRow {
         override val key: String get() = "entry-${entry.group.name}-${entry.id}"
     }
@@ -171,7 +180,9 @@ private fun buildCatalogRows(
                     entry.description.lowercase().contains(needle) ||
                     entry.subgroup?.lowercase()?.contains(needle) == true
             }
-            .map { CatalogRow.Entry(it, depth = 0) }
+            .mapIndexed { i, entry ->
+                CatalogRow.Entry(entry, depth = 0, groupIndex = i, groupCount = entries.size)
+            }
     }
 
     return buildList {
@@ -190,11 +201,31 @@ private fun buildCatalogRows(
                         )
                     )
                     if (server in expandedServers) {
-                        tools.forEach { add(CatalogRow.Entry(it, depth = 1)) }
+                        tools.forEachIndexed { i, entry ->
+                            add(
+                                CatalogRow.Entry(
+                                    entry = entry,
+                                    depth = 1,
+                                    groupIndex = i,
+                                    groupCount = tools.size,
+                                    tightenTop = i > 0,
+                                )
+                            )
+                        }
                     }
                 }
             } else {
-                inGroup.forEach { add(CatalogRow.Entry(it, depth = 0)) }
+                inGroup.forEachIndexed { i, entry ->
+                    add(
+                        CatalogRow.Entry(
+                            entry = entry,
+                            depth = 0,
+                            groupIndex = i,
+                            groupCount = inGroup.size,
+                            tightenTop = i > 0,
+                        )
+                    )
+                }
             }
         }
     }
@@ -233,7 +264,7 @@ private fun ServerHeaderRow(
     Surface(
         onClick = onToggle,
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceBright,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -262,18 +293,25 @@ private fun ServerHeaderRow(
 private fun EntryCard(
     entry: ToolCatalogEntry,
     depth: Int,
+    shape: androidx.compose.ui.graphics.Shape,
+    tightenTop: Boolean,
     expanded: Boolean,
     current: McpExposure,
     options: List<McpExposure>,
     onToggle: () -> Unit,
     onPick: (McpExposure) -> Unit,
 ) {
-    Column(modifier = Modifier.padding(start = if (depth > 0) 20.dp else 0.dp)) {
+    Column(
+        modifier = Modifier
+            .padding(start = if (depth > 0) 20.dp else 0.dp)
+            // 组内相邻行吃掉 8dp 的列表间距，让上下两片圆角贴合成一个整体
+            .offset(y = if (tightenTop) (-8).dp else 0.dp),
+    ) {
         Surface(
             onClick = onToggle,
-            shape = RoundedCornerShape(16.dp),
+            shape = shape,
             color = if (expanded) MaterialTheme.colorScheme.secondaryContainer
-            else MaterialTheme.colorScheme.surfaceContainerLow,
+            else MaterialTheme.colorScheme.surfaceBright,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -316,10 +354,10 @@ private fun EntryCard(
         ) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp, start = 8.dp, end = 8.dp),
+                    .padding(top = 6.dp, start = 12.dp, end = 12.dp),
             ) {
                 Column(Modifier.padding(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

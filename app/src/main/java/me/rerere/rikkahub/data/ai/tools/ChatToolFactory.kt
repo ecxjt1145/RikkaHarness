@@ -10,7 +10,9 @@ import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpBoundTool
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.mcp.McpManager
+import me.rerere.rikkahub.data.ai.tools.local.buildAnonymousTools
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecycleEngine
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
@@ -46,6 +48,9 @@ import java.io.File
 import kotlin.uuid.Uuid
 
 private const val TAG = "ChatToolFactory"
+
+/** 扩散目录里代表「子代理」的条目名。五个 anonymous_* 工具作为一个整体挂载。 */
+const val SUBAGENT_ENTRY_NAME = "subagent"
 private const val MAX_TOOL_OUTPUT_CHARS = 32 * 1024
 private const val TOOL_OUTPUT_PREVIEW_CHARS = 4 * 1024
 
@@ -89,7 +94,7 @@ class ChatToolFactory(
         allowIdleExpiry: Boolean = true,
         diffusionUserTurnCount: Long = 0,
         isAnonymous: Boolean = false,
-        anonymousSubagentEnabled: Boolean = false,
+        subagentExposure: McpExposure = McpExposure.DISABLED,
         onMountedToolsChanged: suspend (Set<String>) -> Unit = {},
         onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit = {},
         onDiffusionChangeLogChanged: suspend (List<DiffusionChangeEvent>) -> Unit = {},
@@ -108,7 +113,7 @@ class ChatToolFactory(
             allowIdleExpiry = allowIdleExpiry,
             diffusionUserTurnCount = diffusionUserTurnCount,
             isAnonymous = isAnonymous,
-            anonymousSubagentEnabled = anonymousSubagentEnabled,
+            subagentExposure = subagentExposure,
             onMountedToolsChanged = onMountedToolsChanged,
             onDiffusionStateChanged = onDiffusionStateChanged,
             onDiffusionChangeLogChanged = onDiffusionChangeLogChanged,
@@ -126,6 +131,7 @@ class ChatToolFactory(
         assistant: Assistant,
         conversationId: Uuid,
         isAnonymous: Boolean,
+        subagentExposure: McpExposure = McpExposure.DISABLED,
     ): List<DiffusionEntry> {
         val hiddenMcpTools = mcpManager.getHiddenTools(assistant)
         val hiddenLocalTools = assistant.hiddenLocalTools
@@ -144,6 +150,20 @@ class ChatToolFactory(
             .filter { it.name in assistant.hiddenSkills - assistant.enabledSkills }
         return buildList {
             val summaries = settings.diffusionCatalogSummaries
+            // 子代理处于「扩散」态时，作为一条整体条目出现
+            if (subagentExposure == McpExposure.HIDDEN && !isAnonymous) {
+                add(
+                    DiffusionEntry(
+                        name = SUBAGENT_ENTRY_NAME,
+                        id = catalogEntryId("local", SUBAGENT_ENTRY_NAME),
+                        description = "Start, list, read and archive anonymous subagent tasks " +
+                            "that run in their own child sessions.",
+                        summary = summaries[catalogEntryId("local", SUBAGENT_ENTRY_NAME)].orEmpty(),
+                        kind = "local",
+                        ref = DiffusionEntryRef("local", SUBAGENT_ENTRY_NAME, SUBAGENT_ENTRY_NAME),
+                    )
+                )
+            }
             hiddenMcpTools.forEach { binding ->
                 // 摘要 key 与工具目录页同源，用户在那一页写的一行就是模型看到的这一行
                 val entryId = catalogEntryId(
@@ -212,7 +232,7 @@ class ChatToolFactory(
         private val allowIdleExpiry: Boolean,
         private val diffusionUserTurnCount: Long,
         private val isAnonymous: Boolean,
-        private val anonymousSubagentEnabled: Boolean,
+        private val subagentExposure: McpExposure,
         private val onMountedToolsChanged: suspend (Set<String>) -> Unit,
         private val onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit,
         private val onDiffusionChangeLogChanged: suspend (List<DiffusionChangeEvent>) -> Unit,
@@ -270,7 +290,13 @@ class ChatToolFactory(
         // 目录在本次会话内是稳定快照，只算一次：listSkills() 会读磁盘，
         // 而系统提示里的常驻引导每一步都要问一次条目数。
         private val entriesSnapshot: List<DiffusionEntry> by lazy {
-            this@ChatToolFactory.diffusionEntries(settings, assistant, conversationId, isAnonymous)
+            this@ChatToolFactory.diffusionEntries(
+                settings = settings,
+                assistant = assistant,
+                conversationId = conversationId,
+                isAnonymous = isAnonymous,
+                subagentExposure = subagentExposure,
+            )
         }
 
         override fun entries(): List<DiffusionEntry> = entriesSnapshot
@@ -437,8 +463,13 @@ class ChatToolFactory(
             return if (mounted.any { it == "skill:$name" }) ref else null
         }
 
-        internal fun mountedHiddenLocalTools(): List<Tool> =
-            mounted.mapNotNull { hiddenLocalTools[it] }
+        internal fun mountedHiddenLocalTools(): List<Tool> = buildList {
+            addAll(mounted.mapNotNull { hiddenLocalTools[it] })
+            // 子代理是整体挂载的：挂上 subagent 就带来五个 anonymous_* 工具
+            if (SUBAGENT_ENTRY_NAME in mounted) {
+                addAll(buildAnonymousTools(conversationId))
+            }
+        }
 
         internal fun mountedSkillNames(): Set<String> =
             mounted.asSequence()
@@ -452,7 +483,7 @@ class ChatToolFactory(
         internal fun conversationId(): Uuid = conversationId
         internal fun model(): Model = model
         internal fun settings(): Settings = settings
-        internal fun subagentToolsEnabled(): Boolean = anonymousSubagentEnabled
+        internal fun subagentExposureNow(): McpExposure = subagentExposure
         internal fun workspaceCwd(): String? = workspaceCwd
     }
 
@@ -482,7 +513,7 @@ class ChatToolFactory(
                     diffusionController = session,
                     conversationId = session.conversationId(),
                     isAnonymous = session.isAnonymous(),
-                    anonymousSubagentEnabled = session.subagentToolsEnabled(),
+                    subagentExposure = session.subagentExposureNow(),
                 )
             )
             addAll(session.mountedHiddenLocalTools())

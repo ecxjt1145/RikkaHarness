@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai.tools.local
 
 import android.content.Context
 import me.rerere.ai.core.Tool
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.DiffusionToolController
 import me.rerere.rikkahub.data.ai.tools.createDiffusionModeTool
@@ -68,7 +69,7 @@ class LocalTools(
         conversationId: Uuid? = null,
         isAnonymous: Boolean = false,
         includeAnonymousTools: Boolean = true,
-        anonymousSubagentEnabled: Boolean = false,
+        subagentExposure: McpExposure = McpExposure.DISABLED,
     ): List<Tool> {
         val tools = mutableListOf<Tool>()
         if (options.contains(LocalToolOption.JavascriptEngine)) {
@@ -106,8 +107,11 @@ class LocalTools(
         ) {
             tools.addAll(buildSessionPoolTools(settingsStore, sessionPoolStore, conversationId))
         }
-        // 匿名子代理工具只在非匿名宿主会话、且会话级开关打开时注册
-        if (includeAnonymousTools && !isAnonymous && conversationId != null && anonymousSubagentEnabled) {
+        // 匿名子代理工具只在非匿名宿主会话、且会话级三态为 EXPOSED 时直接注册。
+        // HIDDEN 时由扩散模式挂载后再加进来，见 ChatToolSession.mountedHiddenLocalTools()。
+        if (includeAnonymousTools && !isAnonymous && conversationId != null &&
+            subagentExposure == McpExposure.EXPOSED
+        ) {
             tools.addAll(buildAnonymousTools(conversationId))
         }
         if (includeDiffusion && options.contains(LocalToolOption.DiffusionMode) && diffusionController != null) {

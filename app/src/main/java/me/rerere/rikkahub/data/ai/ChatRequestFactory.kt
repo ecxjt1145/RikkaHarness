@@ -19,6 +19,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.limitContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.diffusionGateMessage
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeEvent
@@ -51,6 +52,7 @@ import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.effectiveDiffusionPresetIds
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
+import me.rerere.rikkahub.data.model.subagentExposure
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
@@ -144,7 +146,7 @@ class ChatRequestFactory(
             initialDiffusionChangeLog = conversation.config?.diffusionChangeLog.orEmpty(),
             allowIdleExpiry = !conversation.isAwaitingToolApproval,
             diffusionUserTurnCount = conversation.config?.diffusionUserTurnCount ?: 0,
-            anonymousSubagentEnabled = conversation.config?.anonymousSubagentEnabled == true,
+            subagentExposure = conversation.config?.subagentExposure ?: McpExposure.DISABLED,
             onMountedToolsChanged = onMountedToolsChanged,
             onDiffusionStateChanged = onDiffusionStateChanged,
             onDiffusionChangeLogChanged = onDiffusionChangeLogChanged,

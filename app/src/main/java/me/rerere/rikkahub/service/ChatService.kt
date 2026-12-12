@@ -124,6 +124,7 @@ import java.net.UnknownHostException
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
 
 private const val TAG = "ChatService"
 private const val MAX_SESSION_POOL_NOTICE_QUEUE = 5
@@ -1752,6 +1753,36 @@ class ChatService(
     }
 
     /** 只记录当前会话选择的扩散生命周期预设；不自动挂载、不改变扩散开关。 */
+    /**
+     * 会话级子代理三态。
+     *
+     * 写的是 config 而不是助手：子代理开关只对当前会话有意义，
+     * 换个会话不该继承。
+     */
+    suspend fun setSubagentExposure(conversationId: Uuid, exposure: McpExposure) {
+        withLoadedSession(conversationId) { session ->
+            val settings = settingsStore.awaitLoaded()
+            session.updateMetadata(
+                transform = { conversation ->
+                    val bound = conversation.bindConfig(settings)
+                    val config = bound.config ?: return@updateMetadata bound
+                    if (config.anonymousSubagentExposure == exposure) {
+                        bound
+                    } else {
+                        bound.copy(
+                            config = config.copy(
+                                anonymousSubagentExposure = exposure,
+                                // 旧字段一并写，避免两者不一致
+                                anonymousSubagentEnabled = exposure == McpExposure.EXPOSED,
+                            )
+                        )
+                    }
+                },
+                persist = conversationRepo::updateConversationConfig,
+            )
+        }
+    }
+
     suspend fun setDiffusionPresets(conversationId: Uuid, presetIds: List<Uuid>) {
         withLoadedSession(conversationId) { session ->
             val settings = settingsStore.awaitLoaded()

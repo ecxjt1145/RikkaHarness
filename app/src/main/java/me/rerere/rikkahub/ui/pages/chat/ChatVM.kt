@@ -61,6 +61,7 @@ import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.web.ApiException
 import java.util.Locale
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
 
 private const val TAG = "ChatVM"
 
@@ -258,6 +259,12 @@ class ChatVM(
     fun setDiffusionToolMounted(toolName: String, mounted: Boolean) {
         viewModelScope.launch {
             chatService.setDiffusionToolMounted(_conversationId, toolName, mounted)
+        }
+    }
+
+    fun setSubagentExposure(exposure: McpExposure) {
+        viewModelScope.launch {
+            chatService.setSubagentExposure(_conversationId, exposure)
         }
     }
 

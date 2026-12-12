@@ -56,6 +56,12 @@ import me.rerere.rikkahub.ui.pages.setting.presetIdleSummary
 import me.rerere.rikkahub.ui.pages.setting.presetSummary
 import me.rerere.rikkahub.ui.theme.CustomColors
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.ui.components.ui.SegmentedValueRow
+import me.rerere.rikkahub.ui.components.ui.MenuCaption
+import me.rerere.rikkahub.ui.components.ui.MenuOptionItem
+import me.rerere.rikkahub.ui.components.ui.MenuDivider
+import me.rerere.rikkahub.ui.components.ui.MenuLinkItem
+import me.rerere.hugeicons.stroke.MessageMultiple01
 
 private val LOCAL_TOOL_OPTIONS = listOf(
     LocalToolOption.JavascriptEngine,
@@ -88,6 +94,10 @@ fun LocalToolsContent(
     onToggleDiffusionPreset: (Uuid) -> Unit,
     onClearDiffusionPresets: () -> Unit,
     onManageDiffusionPresets: () -> Unit,
+    subagentExposure: McpExposure = McpExposure.DISABLED,
+    onSetSubagentExposure: (McpExposure) -> Unit = {},
+    onOpenSubagentSessions: () -> Unit = {},
+    onOpenSubagentSettings: () -> Unit = {},
 ) {
     val diffusionEnabled = assistant.localTools.contains(LocalToolOption.DiffusionMode)
     val options = LOCAL_TOOL_OPTIONS
@@ -102,54 +112,98 @@ fun LocalToolsContent(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
+        // ── 扩散模式：分段控件触发，菜单里选生命周期 ──────────────
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                IconButton(onClick = { showPresetPicker = true }) {
-                    Icon(
-                        imageVector = HugeIcons.Settings02,
-                        contentDescription = "扩散生命周期预设",
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.assistant_page_local_tools_diffusion_mode_title),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        text = stringResource(R.string.extension_tools_diffusion_mode_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = when {
-                            selectedDiffusionPresetIds.isEmpty() -> "生命周期：手动管理"
-                            selectedPresets.isEmpty() -> "生命周期：原预设不可用，按手动管理"
-                            else -> "生命周期：" + selectedPresets.joinToString(" + ") { it.name } +
-                                " · ${presetIdleSummary(selectedPresets.first())}"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                    )
-                }
-                Switch(
-                    checked = diffusionEnabled,
-                    onCheckedChange = { checked ->
-                        onUpdate(
-                            assistant.copy(
-                                localTools = if (checked) {
-                                    assistant.localTools + LocalToolOption.DiffusionMode
-                                } else {
-                                    assistant.localTools - LocalToolOption.DiffusionMode
-                                }
-                            )
-                        )
+            SegmentedValueRow(
+                title = stringResource(R.string.assistant_page_local_tools_diffusion_mode_title),
+                supporting = stringResource(R.string.extension_tools_diffusion_mode_desc),
+                value = when {
+                    !diffusionEnabled -> "关闭"
+                    selectedDiffusionPresetIds.isEmpty() -> "手动"
+                    selectedPresets.isEmpty() -> "手动"
+                    else -> selectedPresets.first().name.ifBlank { "预设" }
+                },
+            ) { dismiss ->
+                MenuCaption("扩散模式")
+                MenuOptionItem(
+                    label = "关闭",
+                    supporting = "不注册 diffusion_mode 工具",
+                    selected = !diffusionEnabled,
+                    onClick = {
+                        onUpdate(assistant.copy(
+                            localTools = assistant.localTools - LocalToolOption.DiffusionMode
+                        ))
+                        dismiss()
+                    },
+                )
+                MenuOptionItem(
+                    label = "开启",
+                    supporting = "允许按需查询和挂载隐藏工具",
+                    selected = diffusionEnabled,
+                    onClick = {
+                        onUpdate(assistant.copy(
+                            localTools = assistant.localTools + LocalToolOption.DiffusionMode
+                        ))
+                        dismiss()
+                    },
+                )
+                MenuDivider()
+                MenuLinkItem(
+                    label = "生命周期预设",
+                    icon = HugeIcons.Settings02,
+                    onClick = {
+                        dismiss()
+                        showPresetPicker = true
+                    },
+                )
+            }
+        }
+
+        // ── 子代理：三态 + 两个入口 ────────────────────────────────
+        item {
+            SegmentedValueRow(
+                title = "子代理",
+                supporting = "启动 / 查询 / 读取子任务",
+                value = when (subagentExposure) {
+                    McpExposure.DISABLED -> "关闭"
+                    McpExposure.HIDDEN -> "扩散"
+                    McpExposure.EXPOSED -> "开放"
+                },
+            ) { dismiss ->
+                MenuCaption("子代理")
+                MenuOptionItem(
+                    label = "关闭",
+                    supporting = "不注册任何 anonymous_* 工具",
+                    selected = subagentExposure == McpExposure.DISABLED,
+                    onClick = { onSetSubagentExposure(McpExposure.DISABLED); dismiss() },
+                )
+                MenuOptionItem(
+                    label = "扩散",
+                    supporting = "不直接注册，可在目录里查到并挂载",
+                    selected = subagentExposure == McpExposure.HIDDEN,
+                    onClick = { onSetSubagentExposure(McpExposure.HIDDEN); dismiss() },
+                )
+                MenuOptionItem(
+                    label = "开放",
+                    supporting = "五个工具直接进列表，模型随时可用",
+                    selected = subagentExposure == McpExposure.EXPOSED,
+                    onClick = { onSetSubagentExposure(McpExposure.EXPOSED); dismiss() },
+                )
+                MenuDivider()
+                MenuLinkItem(
+                    label = "实例管理",
+                    icon = HugeIcons.MessageMultiple01,
+                    onClick = {
+                        dismiss()
+                        onOpenSubagentSessions()
+                    },
+                )
+                MenuLinkItem(
+                    label = "预设管理",
+                    icon = HugeIcons.Settings02,
+                    onClick = {
+                        dismiss()
+                        onOpenSubagentSettings()
                     },
                 )
             }

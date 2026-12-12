@@ -116,6 +116,8 @@ import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
+import me.rerere.rikkahub.data.model.subagentExposure
 
 @Composable
 fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
@@ -643,6 +645,16 @@ private fun ChatFilesPickerSheet(
             onManageDiffusionPresets = {
                 dismissAll()
                 navController.navigate(Screen.SettingDiffusionMode)
+            },
+            subagentExposure = conversation.config?.subagentExposure ?: McpExposure.DISABLED,
+            onSetSubagentExposure = vm::setSubagentExposure,
+            onOpenSubagentSessions = {
+                dismissAll()
+                navController.navigate(Screen.AnonymousSessions(conversation.id.toString()))
+            },
+            onOpenSubagentSettings = {
+                dismissAll()
+                navController.navigate(Screen.AnonymousHostSettings(conversation.id.toString()))
             },
             onCompressContext = vm::handleCompressContext,
             onUpdateAssistant = vm::updateAssistant,

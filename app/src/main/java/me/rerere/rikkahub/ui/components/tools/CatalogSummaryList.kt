@@ -41,6 +41,9 @@ import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogEntry
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogGroup
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.lazy.itemsIndexed
+import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 
 /** 摘要的软上限。超过不拦，但提示——模型看的是一行，写长了就退化成描述。 */
 const val CATALOG_SUMMARY_SOFT_LIMIT = 60
@@ -155,8 +158,8 @@ fun LazyListScope.catalogSummaryItems(
 
         if (group != ToolCatalogGroup.MCP) {
             // 本地工具和技能没有子分组，直接列
-            items(inGroup, key = { "summary-${it.id}" }) { entry ->
-                Box(Modifier.animateItem()) { SummaryRow(entry, state, onCommit) }
+            itemsIndexed(inGroup, key = { _, it -> "summary-${it.id}" }) { i, entry ->
+                Box(Modifier.animateItem()) { SummaryRow(entry, i, inGroup.size, state, onCommit) }
             }
             return@forEach
         }
@@ -174,8 +177,8 @@ fun LazyListScope.catalogSummaryItems(
                 )
             }
             if (serverOpen) {
-                items(tools, key = { "summary-${it.id}" }) { entry ->
-                    Box(Modifier.animateItem()) { SummaryRow(entry, state, onCommit) }
+                itemsIndexed(tools, key = { _, it -> "summary-${it.id}" }) { i, entry ->
+                    Box(Modifier.animateItem()) { SummaryRow(entry, i, tools.size, state, onCommit) }
                 }
             }
         }
@@ -207,6 +210,8 @@ fun LazyListScope.catalogSummaryItems(
 @Composable
 private fun SummaryRow(
     entry: ToolCatalogEntry,
+    index: Int,
+    total: Int,
     state: CatalogSummaryState,
     onCommit: (entry: ToolCatalogEntry, text: String) -> Unit,
 ) {
@@ -214,6 +219,8 @@ private fun SummaryRow(
     SummaryCard(
         entry = entry,
         draft = state.draftOf(entry),
+        shape = cardGroupItemShape(index, total),
+        tightenTop = index > 0,
         expanded = expanded,
         onToggle = { state.toggleEntry(entry.id) },
         onDraftChange = { state.setDraft(entry.id, it) },
@@ -237,7 +244,7 @@ private fun ServerSummaryHeader(
     Surface(
         onClick = onToggle,
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceBright,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -270,18 +277,22 @@ private fun ServerSummaryHeader(
 private fun SummaryCard(
     entry: ToolCatalogEntry,
     draft: String,
+    shape: androidx.compose.ui.graphics.Shape,
+    tightenTop: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
     onDraftChange: (String) -> Unit,
     onSave: () -> Unit,
     onClear: () -> Unit,
 ) {
-    Column {
+    Column(
+        modifier = Modifier.offset(y = if (tightenTop) (-8).dp else 0.dp),
+    ) {
         Surface(
             onClick = onToggle,
-            shape = RoundedCornerShape(16.dp),
+            shape = shape,
             color = if (expanded) MaterialTheme.colorScheme.secondaryContainer
-            else MaterialTheme.colorScheme.surfaceContainerLow,
+            else MaterialTheme.colorScheme.surfaceBright,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -328,10 +339,10 @@ private fun SummaryCard(
         ) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp, start = 8.dp, end = 8.dp),
+                    .padding(top = 6.dp, start = 12.dp, end = 12.dp),
             ) {
                 Column(Modifier.padding(12.dp)) {
                     Text(

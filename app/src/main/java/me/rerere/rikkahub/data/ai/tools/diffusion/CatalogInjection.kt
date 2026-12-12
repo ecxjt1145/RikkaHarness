@@ -177,7 +177,8 @@ fun buildCatalogBlock(
                 append('\n')
             }
         }
-        append("\nLoad any of them with `{\"names\": [...]}`.")
+        // 写全参数名和示例：带 [...] 的省略语法模型会照抄，反而调错
+        append("\nLoad any of them with `{\"action\": \"mount\", \"names\": [\"<name>\"]}`.")
     }.trimEnd()
 }
 

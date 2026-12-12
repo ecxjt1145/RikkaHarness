@@ -30,6 +30,7 @@ import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.withSkillExposure
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.ui.components.ai.LocalToolsContent
 import me.rerere.rikkahub.ui.components.ai.LorebooksContent
 import me.rerere.rikkahub.ui.components.ai.ModeInjectionsContent
@@ -67,6 +68,10 @@ fun ExtensionSelector(
     onToggleDiffusionPreset: (Uuid) -> Unit,
     onClearDiffusionPresets: () -> Unit,
     onManageDiffusionPresets: () -> Unit,
+    subagentExposure: McpExposure = McpExposure.DISABLED,
+    onSetSubagentExposure: (McpExposure) -> Unit = {},
+    onOpenSubagentSessions: () -> Unit = {},
+    onOpenSubagentSettings: () -> Unit = {},
 ) {
     val skillManager: SkillManager = koinInject()
     var skills by remember { mutableStateOf<List<SkillMetadata>>(emptyList()) }
@@ -201,6 +206,10 @@ fun ExtensionSelector(
                         onToggleDiffusionPreset = onToggleDiffusionPreset,
                         onClearDiffusionPresets = onClearDiffusionPresets,
                         onManageDiffusionPresets = onManageDiffusionPresets,
+                        subagentExposure = subagentExposure,
+                        onSetSubagentExposure = onSetSubagentExposure,
+                        onOpenSubagentSessions = onOpenSubagentSessions,
+                        onOpenSubagentSettings = onOpenSubagentSettings,
                     )
                 }
             }

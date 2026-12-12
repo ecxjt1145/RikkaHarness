@@ -55,8 +55,21 @@ data class ConversationConfig(
     /**
      * 会话级匿名子代理开关。默认关闭：只有用户从会话池成员卡片的菜单
      * 手动打开后，宿主 AI 才会看到 anonymous_* 工具。
+     *
+     * 已由 [anonymousSubagentExposure] 取代，仅用于读旧数据。
      */
     val anonymousSubagentEnabled: Boolean = false,
+    /**
+     * 会话级子代理的三态。和本地工具同一套语义：
+     *
+     * - DISABLED 不注册任何 anonymous_* 工具
+     * - HIDDEN   不直接注册，但作为扩散目录里的一条「subagent」可被挂载
+     * - EXPOSED  五个 anonymous_* 工具直接进工具列表
+     *
+     * 五个工具始终作为一个整体出现：它们互相依赖（start 拿 task_id，result 读结果），
+     * 拆开单独挂载没有意义。
+     */
+    val anonymousSubagentExposure: McpExposure = McpExposure.DISABLED,
     // 匿名子会话本地覆盖；null = 继承宿主所属助手
     val systemPromptOverride: String? = null,
     val temperatureOverride: Float? = null,
@@ -232,3 +245,16 @@ fun Conversation.bindConfig(settings: Settings): Conversation {
         lorebookIds = lorebookIds.ifEmpty { assistant.lorebookIds },
     )
 }
+
+/**
+ * 子代理当前生效的三态。
+ *
+ * 新字段优先；新字段是 DISABLED 而旧布尔字段为 true 时按 EXPOSED 处理，
+ * 这样升级前打开过子代理的会话不会突然失效。
+ */
+val ConversationConfig.subagentExposure: McpExposure
+    get() = when {
+        anonymousSubagentExposure != McpExposure.DISABLED -> anonymousSubagentExposure
+        anonymousSubagentEnabled -> McpExposure.EXPOSED
+        else -> McpExposure.DISABLED
+    }
