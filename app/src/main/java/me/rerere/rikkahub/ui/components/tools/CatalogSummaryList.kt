@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -155,7 +156,7 @@ fun LazyListScope.catalogSummaryItems(
         if (group != ToolCatalogGroup.MCP) {
             // 本地工具和技能没有子分组，直接列
             items(inGroup, key = { "summary-${it.id}" }) { entry ->
-                SummaryRow(entry, state, onCommit)
+                Box(Modifier.animateItem()) { SummaryRow(entry, state, onCommit) }
             }
             return@forEach
         }
@@ -174,7 +175,7 @@ fun LazyListScope.catalogSummaryItems(
             }
             if (serverOpen) {
                 items(tools, key = { "summary-${it.id}" }) { entry ->
-                    SummaryRow(entry, state, onCommit)
+                    Box(Modifier.animateItem()) { SummaryRow(entry, state, onCommit) }
                 }
             }
         }
@@ -316,8 +317,14 @@ private fun SummaryCard(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = expandVertically(
+                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                expandFrom = Alignment.Top,
+            ) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = shrinkVertically(
+                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                shrinkTowards = Alignment.Top,
+            ) + fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
         ) {
             Surface(
                 shape = RoundedCornerShape(16.dp),

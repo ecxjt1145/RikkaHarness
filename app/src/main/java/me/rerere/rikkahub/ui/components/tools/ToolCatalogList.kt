@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -75,29 +76,33 @@ fun LazyListScope.toolCatalogItems(
         )
     }
 
+    // animateItem() 是展开不闪现的关键：服务器展开时下面的行是新插入的，
+    // 没有它 LazyColumn 会直接重排，看起来就是整块内容瞬移。
     items(rows, key = { it.key }) { row ->
-        when (row) {
-            is CatalogRow.GroupHeader -> GroupHeaderRow(row)
-            is CatalogRow.ServerHeader -> ServerHeaderRow(
-                row = row,
-                onToggle = { onToggleServer(row.name) },
-            )
-
-            is CatalogRow.Entry -> {
-                val entry = row.entry
-                EntryCard(
-                    entry = entry,
-                    depth = row.depth,
-                    expanded = entry.id in expandedEntries,
-                    current = exposureOf(entry),
-                    options = if (allowHidden && entry.canInherit) {
-                        McpExposure.entries.toList()
-                    } else {
-                        listOf(McpExposure.EXPOSED, McpExposure.DISABLED)
-                    },
-                    onToggle = { onToggleEntry(entry.id) },
-                    onPick = { onSetExposure(entry, it) },
+        Box(Modifier.animateItem()) {
+            when (row) {
+                is CatalogRow.GroupHeader -> GroupHeaderRow(row)
+                is CatalogRow.ServerHeader -> ServerHeaderRow(
+                    row = row,
+                    onToggle = { onToggleServer(row.name) },
                 )
+
+                is CatalogRow.Entry -> {
+                    val entry = row.entry
+                    EntryCard(
+                        entry = entry,
+                        depth = row.depth,
+                        expanded = entry.id in expandedEntries,
+                        current = exposureOf(entry),
+                        options = if (allowHidden && entry.canInherit) {
+                            McpExposure.entries.toList()
+                        } else {
+                            listOf(McpExposure.EXPOSED, McpExposure.DISABLED)
+                        },
+                        onToggle = { onToggleEntry(entry.id) },
+                        onPick = { onSetExposure(entry, it) },
+                    )
+                }
             }
         }
     }
@@ -300,8 +305,14 @@ private fun EntryCard(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = expandVertically(
+                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                expandFrom = Alignment.Top,
+            ) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = shrinkVertically(
+                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                shrinkTowards = Alignment.Top,
+            ) + fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
         ) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
