@@ -19,6 +19,10 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeEvent
 import me.rerere.rikkahub.data.ai.tools.diffusion.buildRecentChangesSection
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchOutcome
+import me.rerere.rikkahub.data.ai.tools.diffusion.planSearch
+import me.rerere.rikkahub.data.ai.tools.diffusion.serialName
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionUnmountReportLine
 
 const val DIFFUSION_MODE_TOOL_NAME = "diffusion_mode"
@@ -61,8 +65,11 @@ interface DiffusionToolController {
     /** 当前生效预设的 scope 是否包含该条目；只用于解释规则为什么能在 scope 外触发。 */
     fun scopeIncludes(name: String): Boolean = true
 
-    /** 最近的挂载/解挂记录，最旧的在前；报告里用来告诉模型错过什么。 */
+    /** 最近的挂载/解挂记录，最旧的在前；报告里告诉模型错过什么。 */
     fun recentDiffusionChanges(): List<DiffusionChangeEvent> = emptyList()
+
+    /** 检索查不到时的回退档位，来自设置页。 */
+    fun searchFallback(): DiffusionSearchFallback = DiffusionSearchFallback.GUIDED
 }
 
 /**
@@ -337,7 +344,6 @@ private fun searchEntries(
     controller: DiffusionToolController,
     params: JsonObject,
 ): List<UIMessagePart> {
-    val entries = controller.entries()
     val mounted = controller.mountedNames()
     val terms = params.string("query")
         ?.lowercase()
@@ -348,133 +354,182 @@ private fun searchEntries(
     val offset = (params["offset"]?.jsonPrimitive?.intOrNull ?: 0).coerceAtLeast(0)
     val limit = (params["limit"]?.jsonPrimitive?.intOrNull ?: DEFAULT_LIST_RESULTS)
         .coerceIn(1, MAX_LIST_RESULTS)
+    val policy = controller.searchFallback()
 
-    val pool = entries.filter { matchesCategory(it, category) }
+    val outcome = planSearch(
+        policy = policy,
+        terms = terms,
+        pool = controller.entries().filter { matchesCategory(it, category) },
+        category = category,
+        haystack = ::haystack,
+        strongHaystack = ::strongHaystack,
+        matches = ::matchesTerm,
+        expand = ::expandTerm,
+        groupOf = ::categoryOf,
+    )
 
-    // 词都查不到时不回退。"换个说法"不能伪装成"能力存在"
-    val missing = terms.filter { term ->
-        pool.none { matchesTerm(haystack(it), expandTerm(term)) }
-    }
-    if (missing.isNotEmpty()) {
-        val report = buildString {
-            append("No entry contains ")
-            append(missing.joinToString(", ") { "`$it`" })
-            append(". Nothing was matched rather than guessed")
-            if (category != null) {
-                append(" inside category `$category`")
+    val tier = policy.serialName()
+    return when (outcome) {
+        is DiffusionSearchOutcome.Entries -> {
+            val page = outcome.entries.drop(offset).take(limit)
+            val report = buildString {
+                outcome.note?.let {
+                    append(it)
+                    append("\n\n")
+                }
+                if (page.isEmpty()) {
+                    append("No entries to show")
+                    if (category != null) append(" in `$category`")
+                    append('.')
+                } else {
+                    append("Showing ${page.size} of ${outcome.entries.size} matching entries")
+                    if (terms.isNotEmpty()) append(" for `${terms.joinToString(" ")}`")
+                    if (category != null) append(" in `$category`")
+                    append('.')
+                    page.forEach { entry -> append(entryLine(entry, mounted)) }
+                }
+                controller.lastAutoUnmountEntry()?.let { unmount ->
+                    append("\n\nLast automatic unload: ")
+                    append(diffusionUnmountReportLine(unmount))
+                    append('.')
+                }
+                if (outcome.entries.size > offset + page.size) {
+                    append("\n\nMore results exist; pass `offset` to continue.")
+                }
+                append("\n\n")
+                append(mountedLine(mounted))
+                if (terms.isEmpty()) {
+                    append("\nAsk for one category at a time with `{\"category\": \"<name>\"}` to page through it.")
+                }
             }
-            append(".\n\n")
-            if (pool.isEmpty() && category != null) {
-                append("That category has no entries at all; ask for the catalogue to see the categories.")
-            } else {
-                append("Try fewer or broader words, or ask for the catalogue to see what is there ")
-                append("(`{\"action\": \"catalog\"}`).")
-            }
-            append("\n\n")
-            append(mountedLine(mounted))
-        }
-        return listOf(
-            UIMessagePart.Text(
+            textPayload(
                 buildJsonObject {
                     put("stage", "search")
-                    put("unmatched", buildJsonArray { missing.forEach { add(it) } })
+                    put("tier", tier)
+                    put("mounted", buildJsonArray { mounted.sorted().forEach { add(it) } })
+                    put("total", outcome.entries.size)
+                    put("entries", buildJsonArray {
+                        page.forEach { entry ->
+                            add(buildJsonObject {
+                                put("name", entry.name)
+                                put("kind", entry.kind)
+                                entry.server?.let { put("server", it) }
+                                put("description", entry.description)
+                                put("mounted", entry.name in mounted)
+                            })
+                        }
+                    })
+                    put("report", report)
+                }
+            )
+        }
+
+        is DiffusionSearchOutcome.Unmatched -> {
+            val report = buildString {
+                append("No entry contains ")
+                append(outcome.terms.joinToString(", ") { "`$it`" })
+                append(". Nothing was matched rather than guessed")
+                if (category != null) append(" inside category `$category`")
+                append('.')
+                append("\n\n")
+                if (outcome.poolEmpty && category != null) {
+                    append("That category has nothing in it; ask for the catalogue to see the categories.")
+                } else {
+                    append("Try fewer or broader words, or ask for the catalogue to see what is there ")
+                    append("(`{\"action\": \"catalog\"}`).")
+                }
+                if (policy == DiffusionSearchFallback.STRICT) {
+                    append("\n\nMatching is set to strict, so no near matches were offered.")
+                }
+                append("\n\n")
+                append(mountedLine(mounted))
+            }
+            textPayload(
+                buildJsonObject {
+                    put("stage", "search")
+                    put("tier", tier)
+                    put("unmatched", buildJsonArray { outcome.terms.forEach { add(it) } })
                     put("entries", buildJsonArray {})
                     put("report", report)
-                }.toString()
+                }
             )
-        )
-    }
+        }
 
-    // 每个词都真实存在，找覆盖最多的那些
-    val scored = pool.map { entry ->
-        entry to terms.count { matchesTerm(haystack(entry), expandTerm(it)) }
-    }
-    val fullCoverage = scored.filter { (_, hits) -> hits == terms.size }.map { it.first }
-    var coverageNote: String? = null
-    val candidates: List<DiffusionEntry> = if (terms.isEmpty() || fullCoverage.isNotEmpty()) {
-        if (terms.isEmpty()) pool else fullCoverage
-    } else {
-        val best = scored.maxOfOrNull { (_, hits) -> hits } ?: 0
-        var partial = scored.filter { (_, hits) -> hits == best }.map { it.first }
-        // 第三级：只在 description 凑巧命中的剔除掉，留下名字/来源真的有关系的
-        val grounded = partial.filter { entry ->
-            terms.any { matchesTerm(strongHaystack(entry), expandTerm(it)) }
-        }
-        if (grounded.isNotEmpty()) {
-            if (grounded.size != partial.size) {
-                partial = grounded
+        is DiffusionSearchOutcome.Outline -> {
+            val report = buildString {
+                append(outcome.reason)
+                append("\n\nCatalogue outline (counts only, no entry names):")
+                outcome.groups.forEach { (group, count) ->
+                    append("\n- ")
+                    append(group)
+                    append(": ")
+                    append(count)
+                    append(if (count == 1) " entry" else " entries")
+                }
+                append("\n\nNarrow it down with a category, or search with different words.")
+                append("\n\n")
+                append(mountedLine(mounted))
             }
+            textPayload(
+                buildJsonObject {
+                    put("stage", "search")
+                    put("tier", tier)
+                    put("categories", buildJsonArray {
+                        outcome.groups.forEach { (group, count) ->
+                            add(buildJsonObject {
+                                put("category", group)
+                                put("count", count)
+                            })
+                        }
+                    })
+                    put("entries", buildJsonArray {})
+                    put("report", report)
+                }
+            )
         }
-        coverageNote = "No single entry covers all ${terms.size} words. " +
-            "Showing entries that cover $best of ${terms.size}."
-        partial
-    }
 
-    val page = candidates.drop(offset).take(limit)
-    val report = buildString {
-        coverageNote?.let {
-            append(it)
-            append("\n\n")
-        }
-        if (page.isEmpty()) {
-            append("No entries to show")
-            if (pool.isEmpty() && category != null) append(": category `$category` has nothing in it")
-            append('.')
-        } else {
-            append("Showing ${page.size} of ${candidates.size} matching entries")
-            if (terms.isNotEmpty()) {
-                append(" for `${terms.joinToString(" ")}`")
+        is DiffusionSearchOutcome.CategorySample -> {
+            val report = buildString {
+                append("Nothing in `")
+                append(outcome.category)
+                append("` covers `")
+                append(terms.joinToString(" "))
+                append("` well enough to list as a match. Here is what that category holds instead:")
+                outcome.entries.forEach { entry -> append(entryLine(entry, mounted)) }
+                append("\n\nThis is the last fallback tier; if none of these fit, the capability is probably absent.")
+                append("\n\n")
+                append(mountedLine(mounted))
             }
-            if (category != null) {
-                append(" in `$category`")
-            }
-            append('.')
-            page.forEach { entry ->
-                append("\n- ")
-                append('`')
-                append(entry.name)
-                append('`')
-                append(" — ")
-                append(entry.description.take(SUMMARY_CHARS).ifBlank { "(no description)" })
-                append(" [")
-                append(categoryOf(entry))
-                if (entry.name in mounted) append(", loaded")
-                append(']')
-            }
-        }
-        controller.lastAutoUnmountEntry()?.let { unmount ->
-            append("\n\nLast automatic unload: ")
-            append(diffusionUnmountReportLine(unmount))
-            append('.')
-        }
-        if (candidates.size > offset + page.size) {
-            append("\n\nMore results exist; pass `offset` to continue.")
-        }
-        append("\n\n")
-        append(mountedLine(mounted))
-        if (terms.isEmpty()) {
-            append("\nAsk for one category at a time with `{\"category\": \"<name>\"}` to page through it.")
+            textPayload(
+                buildJsonObject {
+                    put("stage", "search")
+                    put("tier", tier)
+                    put("category", outcome.category)
+                    put("entries", buildJsonArray {
+                        outcome.entries.forEach { entry ->
+                            add(buildJsonObject {
+                                put("name", entry.name)
+                                put("description", entry.description)
+                                put("mounted", entry.name in mounted)
+                            })
+                        }
+                    })
+                    put("report", report)
+                }
+            )
         }
     }
+}
 
-    val payload = buildJsonObject {
-        put("stage", "search")
-        put("mounted", buildJsonArray { mounted.sorted().forEach { add(it) } })
-        put("total", candidates.size)
-        put("entries", buildJsonArray {
-            page.forEach { entry ->
-                add(buildJsonObject {
-                    put("name", entry.name)
-                    put("kind", entry.kind)
-                    entry.server?.let { put("server", it) }
-                    put("description", entry.description)
-                    put("mounted", entry.name in mounted)
-                })
-            }
-        })
-        put("report", report)
-    }
-    return listOf(UIMessagePart.Text(JsonInstantPretty.encodeToString(payload)))
+private fun entryLine(entry: DiffusionEntry, mounted: Set<String>): String = buildString {
+    append("\n- `")
+    append(entry.name)
+    append("` — ")
+    append(entry.description.take(SUMMARY_CHARS).ifBlank { "(no description)" })
+    append(" [")
+    append(categoryOf(entry))
+    if (entry.name in mounted) append(", loaded")
+    append(']')
 }
 
 private fun matchesCategory(entry: DiffusionEntry, category: String?): Boolean {

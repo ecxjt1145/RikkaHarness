@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -36,9 +37,11 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.AiMagic
 import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionScope
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
 import me.rerere.rikkahub.data.ai.tools.diffusion.effectiveTriggers
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -47,6 +50,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
+import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,6 +63,7 @@ fun SettingDiffusionModePage() {
     var entrancePlayed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entrancePlayed = true }
     val presets = settings.diffusionLifecyclePresets
+    val scope = rememberCoroutineScope()
 
     Scaffold(
         topBar = {
@@ -132,6 +137,50 @@ fun SettingDiffusionModePage() {
                                 navController.navigate(Screen.DiffusionPresetEditor(preset.id.toString()))
                             },
                         )
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "目录检索查不到时的回退方式。三档只影响「查不到」之后给什么，\n查得到的时候行为一致。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                )
+            }
+
+            item {
+                AnimatedVisibility(
+                    visible = rememberEntrance(entrancePlayed, 120),
+                    enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                        slideInVertically(
+                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                            initialOffsetY = { it / 6 },
+                        ),
+                    modifier = Modifier.animateItem(),
+                ) {
+                    CardGroup {
+                        DiffusionSearchFallback.entries.forEachIndexed { index, value ->
+                            item(
+                                onClick = {
+                                    scope.launch {
+                                        settingsStore.update { it.copy(diffusionSearchFallback = value) }
+                                    }
+                                },
+                                headlineContent = { Text(value.label()) },
+                                supportingContent = { Text(value.detail()) },
+                                trailingContent = {
+                                    if (settings.diffusionSearchFallback == value) {
+                                        Icon(
+                                            imageVector = HugeIcons.Tick02,
+                                            contentDescription = "当前",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -246,4 +295,21 @@ internal fun presetSummary(preset: DiffusionLifecyclePreset): String {
     val shared = preset.sharedRules.effectiveTriggers().size
     val tool = preset.toolRules.sumOf { it.effectiveTriggers().size }
     return "$scope · 共享触发 $shared · 单工具触发 $tool"
+}
+
+private fun DiffusionSearchFallback.label(): String = when (this) {
+    DiffusionSearchFallback.STRICT -> "严格"
+    DiffusionSearchFallback.GUIDED -> "引导（默认）"
+    DiffusionSearchFallback.FALLBACK -> "兜底"
+}
+
+private fun DiffusionSearchFallback.detail(): String = when (this) {
+    DiffusionSearchFallback.STRICT ->
+        "查不到就说查不到，一个近似结果都不给。最不容易让模型基于假前提规划"
+    DiffusionSearchFallback.GUIDED ->
+        "词全部出现但没落在同一条目时，给出覆盖最多的几条并注明覆盖比例；" +
+            "都不合适时退回分类大纲，只给分类名和数量"
+    DiffusionSearchFallback.FALLBACK ->
+        "在引导档之上再多一层：已经指定了分类、分类内仍然没结果时，出示该分类下几条作为兜底。" +
+            "容易让模型反复改写查询直到撞上兜底，建议只在调试时开"
 }

@@ -16,6 +16,7 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecycleEngine
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionMountState
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionRuntimeSnapshot
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
 import me.rerere.rikkahub.data.ai.tools.diffusion.DIFFUSION_CHANGE_LOG_LIMIT
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeActor
@@ -316,6 +317,8 @@ class ChatToolFactory(
         override fun lastAutoUnmountEntry(): DiffusionAutoUnmount? = lastAutoUnmount
 
         override fun recentDiffusionChanges(): List<DiffusionChangeEvent> = changeLog.toList()
+
+        override fun searchFallback(): DiffusionSearchFallback = settings.diffusionSearchFallback
 
         /** 追加事件、按上限裁剪，并写回会话配置。 */
         private suspend fun recordChanges(events: List<DiffusionChangeEvent>) {

@@ -3,6 +3,9 @@ package me.rerere.rikkahub.data.datastore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import me.rerere.ai.core.ReasoningLevel
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
+import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionSearchFallbackOf
+import me.rerere.rikkahub.data.ai.tools.diffusion.serialName
 import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.reflect.KProperty1
 import kotlin.uuid.Uuid
@@ -187,6 +190,15 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         json(DIFFUSION_LIFECYCLE_PRESETS, Settings::diffusionLifecyclePresets) {
             copy(diffusionLifecyclePresets = it)
         },
+        // 扩散目录检索的回退档位。存的是序列名，认不出的值退回默认档，
+        // 这样以后加档位时旧版本读到新值不会崩。
+        SettingsField(
+            DIFFUSION_SEARCH_FALLBACK,
+            Settings::diffusionSearchFallback,
+            { copy(diffusionSearchFallback = it) },
+            encode = { it.serialName() },
+            decode = { diffusionSearchFallbackOf(it) },
+        ),
         json(ENABLED_FILE_WHITELIST_PRESETS, Settings::enabledFileWhitelistPresets) {
             copy(enabledFileWhitelistPresets = it)
         },

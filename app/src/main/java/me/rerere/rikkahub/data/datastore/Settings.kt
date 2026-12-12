@@ -10,6 +10,7 @@ import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.anonymous.AnonymousHostConfig
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_OCR_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_SUGGESTION_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
@@ -180,6 +181,8 @@ data class Settings(
     val anonymousHostConfigs: List<AnonymousHostConfig> = emptyList(),
     /** 扩散模式预设目录；只作为可复用目录，不全局应用 */
     val diffusionLifecyclePresets: List<DiffusionLifecyclePreset> = emptyList(),
+    /** 目录检索查不到时的回退档位；默认引导档，兜底档需用户显式开启 */
+    val diffusionSearchFallback: DiffusionSearchFallback = DiffusionSearchFallback.GUIDED,
     val sponsorAlertDismissedAt: Int = 0,
 ) {
     companion object {
