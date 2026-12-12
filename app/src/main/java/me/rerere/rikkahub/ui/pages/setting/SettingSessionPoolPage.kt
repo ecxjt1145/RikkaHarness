@@ -3,7 +3,6 @@ package me.rerere.rikkahub.ui.pages.setting
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -367,10 +366,10 @@ fun SessionPoolManagerSection(
                     pool.members.count { it.active },
                 )
                 AnimatedVisibility(
-                    visible = true,
-                    enter = fadeIn(tween(180 + index * 40)) +
+                    visible = rememberEntrance(true, staggerDelay(index)),
+                    enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
                         slideInVertically(
-                            animationSpec = tween(200 + index * 40),
+                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                             initialOffsetY = { it / 8 },
                         ),
                 ) {
@@ -872,10 +871,10 @@ private fun SessionPoolEditSheet(
             ) {
                 members.forEachIndexed { index, member ->
                     AnimatedVisibility(
-                        visible = true,
-                        enter = fadeIn(tween(220, delayMillis = index * 50)) +
+                        visible = rememberEntrance(true, staggerDelay(index)),
+                        enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
                             slideInVertically(
-                                animationSpec = tween(220, delayMillis = index * 50),
+                                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                                 initialOffsetY = { it / 4 },
                             ),
                     ) {
@@ -1352,3 +1351,23 @@ private fun SessionPoolMemberPickerDrawer(
         }
     }
 }
+
+/**
+ * 入场错峰：曲线统一走 [MaterialTheme.motionScheme]，逐条延迟保留。
+ * 与 SettingDiffusionModePage / DiffusionPresetEditorPage 里的同名实现一致。
+ */
+@Composable
+private fun rememberEntrance(visible: Boolean, delayMillis: Int): Boolean {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(visible) {
+        if (visible) {
+            delay(delayMillis.toLong())
+            shown = true
+        } else {
+            shown = false
+        }
+    }
+    return shown
+}
+
+private fun staggerDelay(index: Int): Int = (index * 50).coerceAtMost(180)
