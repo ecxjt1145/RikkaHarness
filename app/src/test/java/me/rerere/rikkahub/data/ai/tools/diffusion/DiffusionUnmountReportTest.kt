@@ -110,15 +110,19 @@ class DiffusionUnmountReportTest {
         val payload = execute(controller, """{"action":"mount","name":"tool_b"}""")
 
         assertEquals("true", payload.text("ok"))
-        assertEquals("true", payload.text("mounted"))
-        assertEquals("tool_b", payload.text("name"))
-        assertEquals("[\"tool_a\"]", payload["auto_unmounted"].toString())
+        assertEquals("mount", payload.text("stage"))
+        assertEquals("[\"tool_b\"]", payload["loaded"].toString())
+        assertEquals("[\"tool_a\"]", payload["auto_unloaded"].toString())
         val report = payload.text("report")!!
-        assertTrue(report.startsWith("Mounted `tool_b`. It is now in your tool list with the full schema;"))
-        assertTrue(report.contains("Auto-unmounted by the preset:"))
+        assertTrue(
+            report.startsWith(
+                "Loaded `tool_b`. It is in your tool list from the next step with its own schema;"
+            )
+        )
+        assertTrue(report.contains("Unloaded to respect the preset:"))
         assertTrue(report.contains("`tool_a` removed because you mounted `tool_b`"))
         assertTrue(report.contains("mutually exclusive"))
-        assertTrue(report.contains("Currently mounted: `tool_b`"))
+        assertTrue(report.contains("Currently loaded: `tool_b`"))
         // tool_b 在 scope 外，规则仍能触发；报告要点明 scope 检查放行了这条规则
         assertTrue(report.contains("the scope check is what allowed it to fire"))
         // 原始 reason code 不能泄漏；"Currently mounted:" 是正常措辞，只查 code 形式
@@ -152,8 +156,9 @@ class DiffusionUnmountReportTest {
         val controller = EngineBackedController(emptyList(), listOf(a, b))
 
         val raw = executeRaw(controller, """{"action":"mount","name":"tool_a"}""")
-        val order = listOf("ok", "mounted", "name", "auto_unmounted", "message", "report")
-            .map { raw.indexOf("\"$it\"") }
+        val order = listOf(
+            "ok", "stage", "loaded", "already_loaded", "unknown", "auto_unloaded", "mounted", "report",
+        ).map { raw.indexOf("\"$it\"") }
 
         assertTrue(order.all { it >= 0 })
         assertEquals(order.sorted(), order)
@@ -167,14 +172,12 @@ class DiffusionUnmountReportTest {
         val payload = execute(controller, """{"action":"mount","name":"nope"}""")
 
         assertEquals("false", payload.text("ok"))
-        assertEquals("false", payload.text("mounted"))
-        assertEquals("nope", payload.text("name"))
-        assertEquals(
-            "No hidden entry named `nope`. Use `diffusion_mode` with `action=list` to see the exact names; " +
-                "names are case-sensitive.",
-            payload.text("report"),
-        )
-        assertNull(payload["auto_unmounted"])
+        assertEquals("[\"nope\"]", payload["unknown"].toString())
+        val report = payload.text("report")!!
+        // 名字打错是可自纠的普通结果，不该把整轮对话推进异常分支
+        assertTrue(report.contains("No entry named `nope`"))
+        assertTrue(report.contains("case-sensitive"))
+        assertNull(payload["failed"])
     }
 
     @Test
@@ -185,9 +188,9 @@ class DiffusionUnmountReportTest {
         val payload = execute(controller, """{"action":"unmount","name":"tool_a"}""")
 
         assertEquals("true", payload.text("ok"))
-        assertEquals("false", payload.text("mounted"))
+        assertEquals("unmount", payload.text("stage"))
         assertEquals(
-            "Unmounted `tool_a`. It is no longer in your tool list.\n\nNothing else is mounted right now.",
+            "Unloaded `tool_a`. It is no longer in your tool list.\n\nNothing is loaded right now.",
             payload.text("report"),
         )
     }
@@ -198,8 +201,10 @@ class DiffusionUnmountReportTest {
 
         val payload = execute(controller, """{"action":"unmount","name":"tool_a"}""")
 
+        // 没挂载是 no-op，不是错误：请求被理解了
         assertEquals("true", payload.text("ok"))
-        assertTrue(payload.text("report")!!.startsWith("`tool_a` was not mounted, so nothing changed."))
+        assertTrue(payload.text("report")!!.startsWith("Nothing was unloaded."))
+        assertTrue(payload.text("report")!!.contains("`tool_a` was not loaded"))
     }
 
     @Test
@@ -209,7 +214,9 @@ class DiffusionUnmountReportTest {
         val payload = execute(controller, """{"action":"unmount","name":"nope"}""")
 
         assertEquals("false", payload.text("ok"))
-        assertEquals("`nope` is not in the diffusion catalogue at all.", payload.text("report"))
+        assertTrue(
+            payload.text("report")!!.contains("`nope` is not an entry name in the catalogue at all.")
+        )
     }
 
     @Test
@@ -230,9 +237,9 @@ class DiffusionUnmountReportTest {
 
         val report = execute(controller, """{"action":"list","query":"tool_c"}""").text("report")!!
 
-        assertTrue(report.startsWith("Mounted (1): `tool_b`."))
-        assertTrue(report.contains("Showing 1 of 3 hidden entries matching `tool_c`."))
-        assertTrue(report.contains("Last auto-unmount: `tool_a` removed because you mounted `tool_b`"))
+        assertTrue(report.startsWith("Showing 1 of 1 matching entries for `tool_c`."))
+        assertTrue(report.contains("Currently loaded: `tool_b`"))
+        assertTrue(report.contains("Last automatic unload: `tool_a` removed because you mounted `tool_b`"))
         assertFalse(report.contains("mounted:"))
     }
 
@@ -242,9 +249,8 @@ class DiffusionUnmountReportTest {
 
         val report = execute(controller, """{"action":"list"}""").text("report")!!
 
-        assertTrue(report.startsWith("Nothing is mounted."))
-        assertTrue(report.contains("Showing 2 of 2 hidden entries."))
-        assertTrue(report.contains("mount one by its exact name with `action=mount`"))
+        assertTrue(report.startsWith("Showing 2 of 2 matching entries."))
+        assertTrue(report.contains("Nothing is loaded right now."))
     }
 
     @Test
@@ -257,8 +263,9 @@ class DiffusionUnmountReportTest {
             """{"action":"list","query":"zzz","category":"mcp"}""",
         ).text("report")!!
 
-        assertTrue(report.contains("Showing 0 of 2 hidden entries matching `zzz` in category `mcp`."))
-        assertTrue(report.contains("Nothing matches the current filter"))
+        // 第一级：某个词在任何条目里都不出现，绝不回退，直接点名
+        assertTrue(report.contains("No entry contains `zzz`"))
+        assertTrue(report.contains("Nothing was matched rather than guessed"))
     }
 
     // --- helpers ---

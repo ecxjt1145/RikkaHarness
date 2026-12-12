@@ -20,6 +20,7 @@ import me.rerere.ai.ui.limitContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.diffusionGateMessage
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeEvent
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionRuntimeSnapshot
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
@@ -181,6 +182,10 @@ class ChatRequestFactory(
             messages = messages,
             tools = turn.tools,
             toolsProvider = { turn.toolSession.tools() },
+            // 未挂载的目录条目要单独解释，不能和「名字打错」「被关掉」共用一个提示
+            unavailableToolHint = { name, visible ->
+                diffusionGateMessage(turn.toolSession, name, visible)
+            },
             stream = turn.providerSetting.streamOutput,
             retry = turn.settings.retryPolicy(),
         )

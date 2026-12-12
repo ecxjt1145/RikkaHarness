@@ -27,6 +27,14 @@ data class AgentRequest(
      * 而不需要等用户发下一条消息。
      */
     val toolsProvider: (suspend () -> List<Tool>)? = null,
+    /**
+     * 模型调用了一个不在当前工具列表里的名字时，向调用方要一段说明。
+     *
+     * 参数是被调用的名字和这一步可见的工具名。返回 null 时用默认文案。
+     * 扩散模式用它区分「不存在」「被关掉」「已注册但没挂载」——最后一类能给出
+     * 可执行的下一步，是模型唯一的学习信号。只有真的找不到定义时才回调。
+     */
+    val unavailableToolHint: (suspend (name: String, visible: List<String>) -> String?)? = null,
     val stream: Boolean = true,
     /** 最多请求模型的次数 */
     val maxSteps: Int = 256,

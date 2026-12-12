@@ -240,8 +240,13 @@ class ChatToolFactory(
             return buildTools(this).also { cachedTools = it }
         }
 
-        override fun entries(): List<DiffusionEntry> =
+        // 目录在本次会话内是稳定快照，只算一次：listSkills() 会读磁盘，
+        // 而系统提示里的常驻引导每一步都要问一次条目数。
+        private val entriesSnapshot: List<DiffusionEntry> by lazy {
             this@ChatToolFactory.diffusionEntries(settings, assistant, conversationId, isAnonymous)
+        }
+
+        override fun entries(): List<DiffusionEntry> = entriesSnapshot
 
         override fun mountedNames(): Set<String> {
             val available = entries().mapTo(HashSet()) { it.name }

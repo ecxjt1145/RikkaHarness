@@ -201,8 +201,11 @@ internal class AgentLoop(
     private suspend fun runTool(tool: UIMessagePart.Tool): List<UIMessagePart> {
         val definition = findTool(tool.toolName)
         if (definition == null) {
-            // 不存在和被关掉在这一层无法区分：禁用的工具根本不在 activeTools 里
-            return errorOutput(toolUnavailableMessage(tool.toolName, activeTools.map { it.name }))
+            // 不存在和被关掉在这一层无法区分：禁用的工具根本不在 activeTools 里。
+            // 调用方能区分时给出可执行的说明（扩散模式：已注册但没挂载）。
+            val visible = activeTools.map { it.name }
+            val hint = request.unavailableToolHint?.invoke(tool.toolName, visible)
+            return errorOutput(hint ?: toolUnavailableMessage(tool.toolName, visible))
         }
         return try {
             val args = runCatching { json.parseToJsonElement(tool.input.ifBlank { "{}" }) }

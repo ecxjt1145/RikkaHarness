@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -22,6 +24,10 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionUnmountReportLine
 const val DIFFUSION_MODE_TOOL_NAME = "diffusion_mode"
 
 private const val MAX_LIST_RESULTS = 50
+private const val DEFAULT_LIST_RESULTS = 20
+
+/** 结果里每条摘要截到这个长度，schema 体积和输出体积都是成本。 */
+private const val SUMMARY_CHARS = 160
 
 /** 扩散目录中的一个隐藏条目。工具本身在挂载后由正常工具列表提供。 */
 data class DiffusionEntry(
@@ -59,267 +65,404 @@ interface DiffusionToolController {
     fun recentDiffusionChanges(): List<DiffusionChangeEvent> = emptyList()
 }
 
+/**
+ * 常驻引导。
+ *
+ * 只讲三件事：存在性（目录是你自己的一个工具）、契约（按需启用、不改权限、可撤销）、
+ * 形状（按功能分 N 类）。**刻意不出现任何工具名、动作名、参数语法、分类 ID**——
+ * 名字是锚点，模型会跳过检索直接扑向被点到的那个，主动发现率反而下降。
+ * 这段文本随工具启用而出现，挂载/解挂不改变它，所以不会破坏提示词缓存前缀。
+ */
+private fun diffusionGuidance(controller: DiffusionToolController): String {
+    val entries = controller.entries()
+    if (entries.isEmpty()) return ""
+    val categories = entries.map { categoryOf(it) }.distinct().size
+    return buildString {
+        append("Additional tools and skills are catalogued but not loaded yet. ")
+        append("The catalogue is one of your own tools: read its schema for the exact calls. ")
+        append("Loading is per conversation, does not change the working directory or permissions, ")
+        append("and can be undone at any time. ")
+        append("It is organised by function and currently holds $categories ")
+        append(if (categories == 1) "category. " else "categories. ")
+        append("When the tools you already have do not cover what you are trying to do, ")
+        append("ask the catalogue what is available before working around the gap.")
+    }
+}
+
 fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
     name = DIFFUSION_MODE_TOOL_NAME,
     description = """
-        Diffusion mode controls hidden tools and skills.
-        Use `list` to inspect hidden entries, `mount` to make one available, and `unmount` to hide it again.
-        A mounted tool is added to your normal tool list from the next model step, including its schema and system prompt.
-        Call the mounted tool directly; never try to execute it through this tool.
-        Mounted state belongs to the current conversation. It stays until explicitly unmounted,
-        or until the user-selected lifecycle preset automatically removes it (idle/model-change/another-tool-mounted rules).
-        Every action returns a `report` that says what is mounted now and why anything was removed.
+        Catalogue of tools and skills that are registered but not loaded into your tool list.
+        Nothing here executes a hidden tool: loading one only makes it appear in your normal tool
+        list from the next step, with its own schema.
+        Every action takes optional arguments and is inferred when `action` is omitted:
+        names present - load those entries; query or category present - search the catalogue;
+        neither - show the category outline.
+        Every result carries a `report` that says what happened, what is loaded now, and what to do next.
     """.trimIndent().replace("\n", " "),
+    systemPrompt = { _, _ -> diffusionGuidance(controller) },
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
                 put("action", buildJsonObject {
                     put("type", "string")
                     put("enum", buildJsonArray {
-                        add("list")
+                        add("catalog")
+                        add("search")
                         add("mount")
                         add("unmount")
+                        add("reset")
                     })
-                    put("description", "Operation: list hidden entries, mount one, or unmount one.")
+                    put(
+                        "description",
+                        "Optional. catalog shows the category outline without entry names; " +
+                            "search finds entries by words; mount loads entries by exact name; " +
+                            "unmount unloads them; reset unloads everything. " +
+                            "Omit it and the action is inferred from the other arguments.",
+                    )
                 })
-                put("name", buildJsonObject {
+                put("names", buildJsonObject {
                     put("type", "string")
-                    put("description", "Exact hidden entry name from `list`, such as mcp__server__tool, a local tool name, or skill:name.")
+                    put(
+                        "description",
+                        "Entry name, or an array of names, for mount/unmount. " +
+                            "Accepts \"*\" for everything and \"prefix*\" for a group. Case-sensitive.",
+                    )
                 })
                 put("query", buildJsonObject {
                     put("type", "string")
-                    put("description", "Optional case-insensitive search text for action=list.")
+                    put(
+                        "description",
+                        "Words to look for in names, descriptions, servers and kinds. " +
+                            "All words must match. Chinese and English synonyms are handled.",
+                    )
                 })
                 put("category", buildJsonObject {
                     put("type", "string")
-                    put("description", "Optional list filter: mcp, local, skill, or a server name.")
+                    put(
+                        "description",
+                        "Restrict to one category: a server name, or local / skills / mcp.",
+                    )
+                })
+                put("offset", buildJsonObject {
+                    put("type", "integer")
+                    put("description", "Skip this many results, default 0.")
                 })
                 put("limit", buildJsonObject {
                     put("type", "integer")
-                    put("description", "Maximum list results, default 20, max 50.")
+                    put("description", "Maximum results, default $DEFAULT_LIST_RESULTS, max $MAX_LIST_RESULTS.")
                 })
             },
-            required = listOf("action"),
         )
     },
     needsApproval = { false },
     execute = { args ->
         val params = args.jsonObject
-        val action = params.string("action")?.lowercase()
-            ?: error("action is required")
-        when (action) {
-            "list" -> listEntries(controller, params)
-            "mount" -> mountEntry(controller, params)
-            "unmount" -> unmountEntry(controller, params)
+        when (val action = resolveAction(params)) {
+            "catalog" -> catalogEntries(controller)
+            "search" -> searchEntries(controller, params)
+            "mount" -> mountEntries(controller, params)
+            "unmount" -> unmountEntries(controller, params)
+            "reset" -> resetEntries(controller)
             else -> error("Unsupported diffusion mode action: $action")
         }
     },
 )
 
-private suspend fun mountEntry(
-    controller: DiffusionToolController,
-    params: JsonObject,
-): List<UIMessagePart> {
-    val name = params.string("name") ?: error("name is required for action=mount")
-    // 名字写错是模型能自己纠正的错误，不该把整轮对话推进异常分支
-    if (!controller.mount(name)) {
-        return listOf(
-            UIMessagePart.Text(
-                buildJsonObject {
-                    put("ok", false)
-                    put("mounted", false)
-                    put("name", name)
-                    put(
-                        "report",
-                        "No hidden entry named `$name`. Use `diffusion_mode` with `action=list` " +
-                            "to see the exact names; names are case-sensitive.",
-                    )
-                }.toString()
-            )
-        )
+/** `list` 是旧名字，保留为 search 的别名，避免旧会话里的调用直接失败。 */
+private fun resolveAction(params: JsonObject): String {
+    val explicit = params.string("action")?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+    when (explicit) {
+        null, "" -> Unit
+        "list" -> return "search"
+        else -> return explicit
     }
-    val autoUnmounted = controller.takeLastAutoUnmounts()
+    return when {
+        namesOf(params).isNotEmpty() -> "mount"
+        params.string("query")?.isNotBlank() == true -> "search"
+        params.string("category")?.isNotBlank() == true -> "search"
+        else -> "catalog"
+    }
+}
+
+private fun namesOf(params: JsonObject): List<String> {
+    // `name` 是单名旧字段，老会话里可能还在用
+    val raw = params["names"] ?: params["name"] ?: return emptyList()
+    val values = when (raw) {
+        is JsonArray -> raw.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        is JsonPrimitive -> listOfNotNull(raw.contentOrNull)
+        else -> emptyList()
+    }
+    return values.map { it.trim() }.filter { it.isNotBlank() }
+}
+
+/** 目录里给模型看的分组。MCP 按 server 粗分，其余按 kind。 */
+private fun categoryOf(entry: DiffusionEntry): String = when (entry.kind) {
+    "skill" -> "skills"
+    "local" -> "local"
+    "mcp" -> entry.server?.takeIf { it.isNotBlank() } ?: "mcp"
+    else -> entry.kind
+}
+
+// ---------------------------------------------------------------- catalog
+
+private fun catalogEntries(controller: DiffusionToolController): List<UIMessagePart> {
+    val entries = controller.entries()
+    val mounted = controller.mountedNames()
+    val groups = entries
+        .groupBy { categoryOf(it) }
+        .toSortedMap()
+
     val report = buildString {
-        append("Mounted `$name`. It is now in your tool list with the full schema; ")
-        append("call it directly from the next step, not through `diffusion_mode`.")
-        if (autoUnmounted.isNotEmpty()) {
-            append("\n\nAuto-unmounted by the preset:")
-            autoUnmounted.forEach { unmount ->
-                append("\n- ")
-                append(diffusionUnmountReportLine(unmount))
-                // 规则命中的是被卸载项，触发它的是刚挂载的工具；两者 scope 不一致时说明一下
-                if (unmount.reason.startsWith("mounted:") && !controller.scopeIncludes(name)) {
-                    append(". This rule comes from the preset's tool rule for `$name`; ")
-                    append("the scope check is what allowed it to fire.")
-                }
+        if (entries.isEmpty()) {
+            append("The catalogue is empty: every tool is either in your tool list or switched off. ")
+            append("Nothing needs loading.")
+            return@buildString
+        }
+        append("Catalogue: ${entries.size} entries in ${groups.size} ")
+        append(if (groups.size == 1) "category" else "categories")
+        append(", ${mounted.size} loaded.")
+        // 分类大纲只给数量，不给条目名；要条目名必须走 search
+        groups.forEach { (category, items) ->
+            val loaded = items.count { it.name in mounted }
+            append("\n- ")
+            append(category)
+            append(": ")
+            append(items.size)
+            append(if (items.size == 1) " entry" else " entries")
+            if (loaded > 0) {
+                append(", ")
+                append(loaded)
+                append(" loaded")
             }
         }
-        append("\n\n")
-        append(mountedStateLine(controller))
-        buildRecentChangesSection(controller.recentDiffusionChanges())?.let {
-            append("\n\n")
-            append(it)
-        }
+        append("\n\nBrowse one category with ")
+        append("`{\"category\": \"<name>\"}`, or look for something specific with ")
+        append("`{\"query\": \"<words>\"}`.")
     }
-    return listOf(
-        UIMessagePart.Text(
-            buildJsonObject {
-                put("ok", true)
-                put("mounted", true)
-                put("name", name)
-                put("auto_unmounted", buildJsonArray {
-                    autoUnmounted.forEach { add(it.ref.displayName.ifBlank { it.ref.key }) }
+
+    val payload = buildJsonObject {
+        put("stage", "catalog")
+        put("total", entries.size)
+        put("loaded_count", mounted.size)
+        put("categories", buildJsonArray {
+            groups.forEach { (category, items) ->
+                add(buildJsonObject {
+                    put("category", category)
+                    put("count", items.size)
+                    put("loaded", items.count { it.name in mounted })
                 })
-                put("message", "The tool is now in your normal tool list and can be called directly from the next step.")
-                put("report", report)
-            }.toString()
-        )
-    )
-}
-
-private suspend fun unmountEntry(
-    controller: DiffusionToolController,
-    params: JsonObject,
-): List<UIMessagePart> {
-    val name = params.string("name") ?: error("name is required for action=unmount")
-    if (controller.entries().none { it.name == name }) {
-        return listOf(
-            UIMessagePart.Text(
-                buildJsonObject {
-                    put("ok", false)
-                    put("mounted", false)
-                    put("name", name)
-                    put("report", "`$name` is not in the diffusion catalogue at all.")
-                }.toString()
-            )
-        )
+            }
+        })
+        put("report", report)
     }
-    // unmount 只返回 Boolean，调用前先记下真实状态，报告才能说实话
-    val wasMounted = name in controller.mountedNames()
-    controller.unmount(name)
-    val report = buildString {
-        if (wasMounted) {
-            append("Unmounted `$name`. It is no longer in your tool list.")
-        } else {
-            append("`$name` was not mounted, so nothing changed.")
-        }
-        append("\n\n")
-        append(mountedStateLine(controller))
-        buildRecentChangesSection(controller.recentDiffusionChanges())?.let {
-            append("\n\n")
-            append(it)
-        }
+    return listOf(UIMessagePart.Text(JsonInstantPretty.encodeToString(payload)))
+}
+
+// ---------------------------------------------------------------- search
+
+/**
+ * 词扩表。
+ *
+ * 用户和模型会用中文描述能力，而目录里的名字和描述都是英文，直接按原词匹配
+ * 命中率接近零。同一组里的词互相等价，双向展开，所以中英都能查。
+ */
+private val ALIAS_GROUPS: List<List<String>> = listOf(
+    listOf("文档", "文件", "doc", "docs", "docx", "office", "document", "file", "files"),
+    listOf("表格", "excel", "xlsx", "sheet", "spreadsheet", "csv"),
+    listOf("爬虫", "抓取", "crawl", "crawler", "scrape", "scraper", "extract"),
+    listOf("逆向", "反编译", "脱壳", "reverse", "decompile", "disassemble", "apk"),
+    listOf("搜索", "查找", "检索", "search", "find", "grep", "query", "locate"),
+    listOf("读取", "查看", "read", "cat", "open", "view", "show"),
+    listOf("写入", "编辑", "修改", "write", "edit", "save", "patch", "modify"),
+    listOf("执行", "运行", "命令", "exec", "run", "shell", "bash", "command", "terminal"),
+    listOf("图片", "图像", "照片", "image", "picture", "photo", "img", "graphic"),
+    listOf("语音", "朗读", "speech", "tts", "audio", "voice", "speak"),
+    listOf("时间", "日期", "time", "date", "clock", "now", "calendar"),
+    listOf("日历", "日程", "calendar", "event", "schedule", "reminder"),
+    listOf("剪贴板", "剪切板", "clipboard", "paste", "copy"),
+    listOf("图表", "绘图", "chart", "graph", "plot", "diagram"),
+    listOf("屏幕", "使用时间", "screen", "usage", "app", "foreground"),
+    listOf("技能", "skill", "skills"),
+    listOf("网络", "网页", "web", "http", "fetch", "url", "network", "browse"),
+    listOf("下载", "download", "fetch", "save", "mirror"),
+    listOf("数据库", "database", "sql", "db", "query"),
+    listOf("压缩", "打包", "zip", "archive", "compress", "tar"),
+    listOf("解压", "解包", "unzip", "extract", "decompress"),
+    listOf("签名", "sign", "signature", "keystore", "cert"),
+    listOf("权限", "提权", "permission", "root", "su", "sudo", "privilege"),
+    listOf("日志", "log", "logs", "debug", "trace"),
+    listOf("相机", "拍照", "camera", "photo", "capture", "shot"),
+    listOf("地图", "定位", "map", "location", "geo", "gps"),
+    listOf("清单", "manifest", "package", "info", "metadata"),
+)
+
+private fun expandTerm(term: String): Set<String> {
+    val group = ALIAS_GROUPS.firstOrNull { term in it } ?: return setOf(term)
+    return group.toSet()
+}
+
+private fun strongHaystack(entry: DiffusionEntry): String = buildString {
+    append(entry.name)
+    append(' ')
+    append(entry.kind)
+    entry.server?.let {
+        append(' ')
+        append(it)
     }
-    return listOf(
-        UIMessagePart.Text(
-            buildJsonObject {
-                put("ok", true)
-                put("mounted", false)
-                put("name", name)
-                put("report", report)
-            }.toString()
-        )
-    )
-}
+}.lowercase()
 
-/** 当前仍在扩散目录里的挂载项，排序后用于稳定输出。 */
-private fun mountedNow(controller: DiffusionToolController): List<String> {
-    val available = controller.entries().mapTo(HashSet()) { it.name }
-    return controller.mountedNames().filter { it in available }.sorted()
-}
+private fun haystack(entry: DiffusionEntry): String = buildString {
+    append(strongHaystack(entry))
+    append(' ')
+    append(entry.description)
+}.lowercase()
 
-private fun mountedStateLine(controller: DiffusionToolController): String {
-    val names = mountedNow(controller)
-    return if (names.isEmpty()) {
-        "Nothing else is mounted right now."
+/**
+ * 英文词按边界匹配，中文按子串。
+ *
+ * 纯 contains 会让 `app` 命中 `apply_patch`、`run` 命中 `truncate`、`date` 命中
+ * `update`——短词的假阳性比查不到更费上下文。下划线算边界，所以 `dex` 仍然
+ * 能命中 `apk_dex_list`。
+ */
+private fun matchesTerm(text: String, variants: Set<String>): Boolean = variants.any { variant ->
+    if (variant.all { it.code < 0x80 }) {
+        Regex("(?<![a-z0-9])${Regex.escape(variant)}(?![a-z0-9])").containsMatchIn(text)
     } else {
-        "Currently mounted: " + names.joinToString(", ") { "`$it`" }
+        text.contains(variant)
     }
 }
 
-private fun listEntries(
+private fun searchEntries(
     controller: DiffusionToolController,
     params: JsonObject,
 ): List<UIMessagePart> {
-    val queryTerms = params.string("query")
+    val entries = controller.entries()
+    val mounted = controller.mountedNames()
+    val terms = params.string("query")
         ?.lowercase()
         ?.split(Regex("\\s+"))
         ?.filter { it.isNotBlank() }
         .orEmpty()
     val category = params.string("category")?.lowercase()?.takeIf { it.isNotBlank() }
-    val limit = (params["limit"]?.jsonPrimitive?.intOrNull ?: 20).coerceIn(1, MAX_LIST_RESULTS)
-    val availableEntries = controller.entries()
-    val availableNames = availableEntries.mapTo(HashSet()) { it.name }
-    // 只报告当前仍在扩散目录中的挂载项；工具被关闭/移除后不能继续显示“已挂载”。
-    val mounted = controller.mountedNames().filterTo(LinkedHashSet()) { it in availableNames }
+    val offset = (params["offset"]?.jsonPrimitive?.intOrNull ?: 0).coerceAtLeast(0)
+    val limit = (params["limit"]?.jsonPrimitive?.intOrNull ?: DEFAULT_LIST_RESULTS)
+        .coerceIn(1, MAX_LIST_RESULTS)
 
-    val entries = availableEntries
-        .asSequence()
-        .filter { entry ->
-            when {
-                category == null -> true
-                category == "skill" || category == "skills" -> entry.kind == "skill"
-                category == "local" || category == "tool" || category == "tools" -> entry.kind == "local"
-                category == "mcp" -> entry.kind == "mcp"
-                else -> entry.server?.equals(category, ignoreCase = true) == true
+    val pool = entries.filter { matchesCategory(it, category) }
+
+    // 词都查不到时不回退。"换个说法"不能伪装成"能力存在"
+    val missing = terms.filter { term ->
+        pool.none { matchesTerm(haystack(it), expandTerm(term)) }
+    }
+    if (missing.isNotEmpty()) {
+        val report = buildString {
+            append("No entry contains ")
+            append(missing.joinToString(", ") { "`$it`" })
+            append(". Nothing was matched rather than guessed")
+            if (category != null) {
+                append(" inside category `$category`")
+            }
+            append(".\n\n")
+            if (pool.isEmpty() && category != null) {
+                append("That category has no entries at all; ask for the catalogue to see the categories.")
+            } else {
+                append("Try fewer or broader words, or ask for the catalogue to see what is there ")
+                append("(`{\"action\": \"catalog\"}`).")
+            }
+            append("\n\n")
+            append(mountedLine(mounted))
+        }
+        return listOf(
+            UIMessagePart.Text(
+                buildJsonObject {
+                    put("stage", "search")
+                    put("unmatched", buildJsonArray { missing.forEach { add(it) } })
+                    put("entries", buildJsonArray {})
+                    put("report", report)
+                }.toString()
+            )
+        )
+    }
+
+    // 每个词都真实存在，找覆盖最多的那些
+    val scored = pool.map { entry ->
+        entry to terms.count { matchesTerm(haystack(entry), expandTerm(it)) }
+    }
+    val fullCoverage = scored.filter { (_, hits) -> hits == terms.size }.map { it.first }
+    var coverageNote: String? = null
+    val candidates: List<DiffusionEntry> = if (terms.isEmpty() || fullCoverage.isNotEmpty()) {
+        if (terms.isEmpty()) pool else fullCoverage
+    } else {
+        val best = scored.maxOfOrNull { (_, hits) -> hits } ?: 0
+        var partial = scored.filter { (_, hits) -> hits == best }.map { it.first }
+        // 第三级：只在 description 凑巧命中的剔除掉，留下名字/来源真的有关系的
+        val grounded = partial.filter { entry ->
+            terms.any { matchesTerm(strongHaystack(entry), expandTerm(it)) }
+        }
+        if (grounded.isNotEmpty()) {
+            if (grounded.size != partial.size) {
+                partial = grounded
             }
         }
-        .filter { entry ->
-            val haystack = buildString {
-                append(entry.name)
-                append(' ')
-                append(entry.description)
-                entry.server?.let { server ->
-                    append(' ')
-                    append(server)
-                }
-            }.lowercase()
-            queryTerms.all { haystack.contains(it) }
-        }
-        .take(limit)
-        .toList()
+        coverageNote = "No single entry covers all ${terms.size} words. " +
+            "Showing entries that cover $best of ${terms.size}."
+        partial
+    }
 
+    val page = candidates.drop(offset).take(limit)
     val report = buildString {
-        if (mounted.isEmpty()) {
-            append("Nothing is mounted.")
-        } else {
-            append("Mounted (${mounted.size}): ")
-            append(mounted.sorted().joinToString(", ") { "`$it`" })
+        coverageNote?.let {
+            append(it)
+            append("\n\n")
+        }
+        if (page.isEmpty()) {
+            append("No entries to show")
+            if (pool.isEmpty() && category != null) append(": category `$category` has nothing in it")
             append('.')
+        } else {
+            append("Showing ${page.size} of ${candidates.size} matching entries")
+            if (terms.isNotEmpty()) {
+                append(" for `${terms.joinToString(" ")}`")
+            }
+            if (category != null) {
+                append(" in `$category`")
+            }
+            append('.')
+            page.forEach { entry ->
+                append("\n- ")
+                append('`')
+                append(entry.name)
+                append('`')
+                append(" — ")
+                append(entry.description.take(SUMMARY_CHARS).ifBlank { "(no description)" })
+                append(" [")
+                append(categoryOf(entry))
+                if (entry.name in mounted) append(", loaded")
+                append(']')
+            }
         }
-        append("\n\n")
-        append("Showing ${entries.size} of ${availableEntries.size} hidden entries")
-        val filters = buildList {
-            if (queryTerms.isNotEmpty()) add("matching `${queryTerms.joinToString(" ")}`")
-            category?.let { add("in category `$it`") }
-        }
-        if (filters.isNotEmpty()) {
-            append(' ')
-            append(filters.joinToString(" "))
-        }
-        append('.')
         controller.lastAutoUnmountEntry()?.let { unmount ->
-            append("\n\nLast auto-unmount: ")
+            append("\n\nLast automatic unload: ")
             append(diffusionUnmountReportLine(unmount))
             append('.')
         }
-        if (entries.isEmpty() && availableEntries.isNotEmpty()) {
-            append("\n\nNothing matches the current filter; drop `query` and `category` to see all ")
-            append(availableEntries.size)
-            append(" hidden entries.")
+        if (candidates.size > offset + page.size) {
+            append("\n\nMore results exist; pass `offset` to continue.")
         }
-        if (mounted.isEmpty() && availableEntries.isNotEmpty()) {
-            append("\n\nNothing is mounted; mount one by its exact name with `action=mount`.")
+        append("\n\n")
+        append(mountedLine(mounted))
+        if (terms.isEmpty()) {
+            append("\nAsk for one category at a time with `{\"category\": \"<name>\"}` to page through it.")
         }
     }
 
     val payload = buildJsonObject {
-        controller.lastAutoUnmountSummary()?.let { put("last_auto_unmount", it) }
-        put("mounted", buildJsonArray {
-            mounted.sorted().forEach { add(it) }
-        })
+        put("stage", "search")
+        put("mounted", buildJsonArray { mounted.sorted().forEach { add(it) } })
+        put("total", candidates.size)
         put("entries", buildJsonArray {
-            entries.forEach { entry ->
+            page.forEach { entry ->
                 add(buildJsonObject {
                     put("name", entry.name)
                     put("kind", entry.kind)
@@ -333,6 +476,323 @@ private fun listEntries(
     }
     return listOf(UIMessagePart.Text(JsonInstantPretty.encodeToString(payload)))
 }
+
+private fun matchesCategory(entry: DiffusionEntry, category: String?): Boolean {
+    if (category == null) return true
+    return when (category) {
+        "skill", "skills" -> entry.kind == "skill"
+        "local", "tool", "tools" -> entry.kind == "local"
+        "mcp" -> entry.kind == "mcp"
+        else -> categoryOf(entry).equals(category, ignoreCase = true) ||
+            entry.server?.equals(category, ignoreCase = true) == true
+    }
+}
+
+// ---------------------------------------------------------------- mount
+
+private suspend fun mountEntries(
+    controller: DiffusionToolController,
+    params: JsonObject,
+): List<UIMessagePart> {
+    val requested = namesOf(params)
+    if (requested.isEmpty()) {
+        return textPayload(
+            buildJsonObject {
+                put("ok", false)
+                put("report", "`names` is required to load entries. Pass one name or an array of names, " +
+                    "or use `{\"query\": ...}` to find them first.")
+            }
+        )
+    }
+    val entries = controller.entries()
+    val known = entries.mapTo(LinkedHashSet()) { it.name }
+    val unknown = mutableListOf<String>()
+    val resolutions = mutableListOf<String>()
+    val targets = LinkedHashSet<String>()
+
+    requested.forEach { spec ->
+        val matched = resolveSpec(spec, known)
+        if (matched.isEmpty()) {
+            unknown += spec
+        } else {
+            targets += matched
+            if (spec != matched.singleOrNull()) {
+                val unit = if (matched.size == 1) "entry" else "entries"
+                resolutions += "`$spec` resolved to ${matched.size} $unit"
+            }
+        }
+    }
+
+    val loaded = mutableListOf<String>()
+    val already = mutableListOf<String>()
+    val failed = mutableListOf<String>()
+    val autoUnmounted = mutableListOf<DiffusionAutoUnmount>()
+    targets.forEach { name ->
+        if (name in controller.mountedNames()) {
+            already += name
+            return@forEach
+        }
+        if (controller.mount(name)) {
+            loaded += name
+            // 每次挂载单独取走，否则后一次会覆盖前一次自动卸载的记录
+            autoUnmounted += controller.takeLastAutoUnmounts()
+        } else {
+            failed += name
+        }
+    }
+
+    val report = buildString {
+        when {
+            loaded.isNotEmpty() -> {
+                append("Loaded ")
+                append(loaded.joinToString(", ") { "`$it`" })
+                if (loaded.size == 1) {
+                    append(". It is in your tool list from the next step with its own schema; ")
+                    append("call it directly, not through this tool.")
+                } else {
+                    append(". Each one is in your tool list from the next step with its own schema; ")
+                    append("call them directly, not through this tool.")
+                }
+            }
+            already.isNotEmpty() && failed.isEmpty() && unknown.isEmpty() ->
+                append("Nothing changed: ")
+            else -> append("Nothing was loaded.")
+        }
+        if (already.isNotEmpty()) {
+            if (loaded.isNotEmpty()) append(' ')
+            append(already.joinToString(", ") { "`$it`" })
+            append(if (already.size == 1) " was already loaded." else " were already loaded.")
+        }
+        if (failed.isNotEmpty()) {
+            append("\n\nCould not load: ")
+            append(failed.joinToString(", ") { "`$it`" })
+            append(". The name matched the catalogue but the load was refused.")
+        }
+        if (unknown.isNotEmpty()) {
+            append("\n\nNo entry named ")
+            append(unknown.joinToString(", ") { "`$it`" })
+            append(". Names are case-sensitive and must match exactly; ")
+            append("use `{\"query\": \"...\"}` to find the right one.")
+        }
+        if (resolutions.isNotEmpty()) {
+            append("\n\n")
+            append(resolutions.joinToString("; "))
+            append(". Pass exact names if you wanted a smaller set.")
+        }
+        if (autoUnmounted.isNotEmpty()) {
+            append("\n\nUnloaded to respect the preset:")
+            autoUnmounted.forEach { unmount ->
+                append("\n- ")
+                append(diffusionUnmountReportLine(unmount))
+                val trigger = unmount.reason.substringAfter("mounted:", "")
+                if (trigger.isNotBlank() && !controller.scopeIncludes(trigger)) {
+                    append(". This rule comes from the preset's tool rule for `$trigger`; ")
+                    append("the scope check is what allowed it to fire.")
+                }
+            }
+        }
+        append("\n\n")
+        append(mountedLine(controller.mountedNames()))
+        buildRecentChangesSection(controller.recentDiffusionChanges())?.let {
+            append("\n\n")
+            append(it)
+        }
+    }
+
+    val payload = buildJsonObject {
+        // ok 表示「这次请求被理解并处理了」，no-op 也是成功；名字打错才是 false
+        put("ok", unknown.isEmpty() && failed.isEmpty())
+        put("stage", "mount")
+        put("loaded", buildJsonArray { loaded.forEach { add(it) } })
+        put("already_loaded", buildJsonArray { already.forEach { add(it) } })
+        put("unknown", buildJsonArray { unknown.forEach { add(it) } })
+        put("auto_unloaded", buildJsonArray {
+            autoUnmounted.forEach { add(it.ref.displayName.ifBlank { it.ref.key }) }
+        })
+        put("mounted", buildJsonArray { controller.mountedNames().sorted().forEach { add(it) } })
+        put("report", report)
+    }
+    return listOf(UIMessagePart.Text(JsonInstantPretty.encodeToString(payload)))
+}
+
+/**
+ * 把 `names` 里的一个字符串解析成条目名。
+ *
+ * 精确名优先；`*` 和 `前缀*` 是模型显式要求的整组展开，报告里会说明展开了几个，
+ * 免得它以为挂了一个、实际挂了一片。
+ */
+private fun resolveSpec(spec: String, known: Set<String>): List<String> {
+    if (spec in known) return listOf(spec)
+    if ('*' !in spec) return emptyList()
+    // "*" 与 "前缀*" 是模型显式要求的整组展开，不是模糊匹配
+    val pattern = spec.split('*').joinToString(".*") { Regex.escape(it) }
+    val regex = Regex(pattern, RegexOption.IGNORE_CASE)
+    return known.filter { regex.matches(it) }.sorted()
+}
+
+// ---------------------------------------------------------------- unmount / reset
+
+private suspend fun unmountEntries(
+    controller: DiffusionToolController,
+    params: JsonObject,
+): List<UIMessagePart> {
+    val requested = namesOf(params)
+    if (requested.isEmpty()) {
+        return textPayload(
+            buildJsonObject {
+                put("ok", false)
+                put("report", "`names` is required to unload entries. Pass one name or an array of names.")
+            }
+        )
+    }
+    val known = controller.entries().mapTo(LinkedHashSet()) { it.name }
+    val mounted = controller.mountedNames().toMutableSet()
+    val unloaded = mutableListOf<String>()
+    val notMounted = mutableListOf<String>()
+    val unknown = mutableListOf<String>()
+    val failed = mutableListOf<String>()
+
+    requested.forEach { spec ->
+        val matched = resolveSpec(spec, known)
+        if (matched.isEmpty()) {
+            unknown += spec
+            return@forEach
+        }
+        matched.forEach { name ->
+            when {
+                name !in mounted -> notMounted += name
+                controller.unmount(name) -> {
+                    unloaded += name
+                    mounted -= name
+                }
+                else -> failed += name
+            }
+        }
+    }
+
+    val report = buildString {
+        if (unloaded.isEmpty()) {
+            append("Nothing was unloaded.")
+        } else {
+            append("Unloaded ")
+            append(unloaded.joinToString(", ") { "`$it`" })
+            append(
+                if (unloaded.size == 1) ". It is no longer in your tool list."
+                else ". They are no longer in your tool list."
+            )
+        }
+        if (notMounted.isNotEmpty()) {
+            append("\n\n")
+            append(notMounted.joinToString(", ") { "`$it`" })
+            append(if (notMounted.size == 1) " was not loaded" else " were not loaded")
+            append(", so nothing changed for ")
+            append(if (notMounted.size == 1) "it." else "them.")
+        }
+        if (failed.isNotEmpty()) {
+            append("\n\n")
+            append(failed.joinToString(", ") { "`$it`" })
+            append(" could not be unloaded.")
+        }
+        if (unknown.isNotEmpty()) {
+            append("\n\n")
+            append(unknown.joinToString(", ") { "`$it`" })
+            append(if (unknown.size == 1) " is not an entry name in the catalogue at all."
+            else " are not entry names in the catalogue at all.")
+            append(" Names are case-sensitive.")
+        }
+        append("\n\n")
+        append(mountedLine(controller.mountedNames()))
+    }
+
+    return textPayload(
+        buildJsonObject {
+            put("ok", unknown.isEmpty() && failed.isEmpty())
+            put("stage", "unmount")
+            put("unloaded", buildJsonArray { unloaded.forEach { add(it) } })
+            put("not_loaded", buildJsonArray { notMounted.forEach { add(it) } })
+            put("unknown", buildJsonArray { unknown.forEach { add(it) } })
+            put("mounted", buildJsonArray { controller.mountedNames().sorted().forEach { add(it) } })
+            put("report", report)
+        }
+    )
+}
+
+private suspend fun resetEntries(controller: DiffusionToolController): List<UIMessagePart> {
+    val before = controller.mountedNames().sorted()
+    before.forEach { controller.unmount(it) }
+    val report = buildString {
+        if (before.isEmpty()) {
+            append("Nothing was loaded, so nothing changed.")
+        } else {
+            append("Unloaded everything: ")
+            append(before.joinToString(", ") { "`$it`" })
+            append(". Your tool list is back to the tools that are always on.")
+        }
+    }
+    return textPayload(
+        buildJsonObject {
+            put("ok", true)
+            put("stage", "reset")
+            put("unloaded", buildJsonArray { before.forEach { add(it) } })
+            put("mounted", buildJsonArray {})
+            put("report", report)
+        }
+    )
+}
+
+// ---------------------------------------------------------------- gate
+
+/**
+ * 模型调用了一个没挂载的目录条目时给出的说明。
+ *
+ * 这是整个机制里最便宜的学习信号：模型已经报出了它想要的名字，不需要猜。
+ * 三态必须分开说 —— 「名字打错」「本来就关着」「注册了但没挂载」共用一个提示，
+ * 模型永远学不会这个池子怎么用。
+ */
+suspend fun diffusionGateMessage(
+    controller: DiffusionToolController,
+    name: String,
+    visible: List<String>,
+): String? {
+    val entry = controller.entries().firstOrNull { it.name == name } ?: return null
+    if (entry.name in controller.mountedNames()) return null
+    // 目录工具本身不可见时，让它去调一个是做不到的
+    if (DIFFUSION_MODE_TOOL_NAME !in visible) return null
+    return buildString {
+        append("Blocked before execution: this call did not run.\n")
+        append("`$name` is registered but not loaded, so it is not in your tool list yet.\n\n")
+        append("Currently visible: ")
+        append(visible.joinToString(", ") { "`$it`" })
+        append("\n\nLoad it: ")
+        append("`$DIFFUSION_MODE_TOOL_NAME({\"names\": [\"$name\"]})`\n")
+        append("Then call it directly from the next step, not through the catalogue.")
+        if (entry.description.isNotBlank()) {
+            append("\n\nWhat it does: ")
+            append(entry.description.take(SUMMARY_CHARS))
+        }
+        val alternatives = controller.entries()
+            .filter { it.name != name && it.kind == entry.kind && it.name !in controller.mountedNames() }
+            .take(3)
+        if (alternatives.isNotEmpty()) {
+            append("\n\nOther unloaded ")
+            append(entry.kind)
+            append(" entries: ")
+            append(alternatives.joinToString(", ") { "`${it.name}`" })
+        }
+    }
+}
+
+// ---------------------------------------------------------------- shared
+
+private fun mountedLine(mounted: Set<String>): String =
+    if (mounted.isEmpty()) {
+        "Nothing is loaded right now."
+    } else {
+        "Currently loaded: " + mounted.sorted().joinToString(", ") { "`$it`" }
+    }
+
+private fun textPayload(payload: JsonObject): List<UIMessagePart> =
+    listOf(UIMessagePart.Text(JsonInstantPretty.encodeToString(payload)))
 
 private fun JsonObject.string(name: String): String? =
     this[name]?.jsonPrimitive?.contentOrNull
