@@ -37,7 +37,6 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.AiMagic
 import me.rerere.hugeicons.stroke.ArrowRight01
-import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionScope
@@ -47,6 +46,8 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.OptionPickerCard
+import me.rerere.rikkahub.ui.components.ui.PickerOption
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -63,7 +64,8 @@ fun SettingDiffusionModePage() {
     var entrancePlayed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entrancePlayed = true }
     val presets = settings.diffusionLifecyclePresets
-    val scope = rememberCoroutineScope()
+    // 写动作集中在 state 里，页面本身只负责渲染；见 DiffusionModeState.kt
+    val pageState = rememberDiffusionModeState()
 
     Scaffold(
         topBar = {
@@ -160,28 +162,13 @@ fun SettingDiffusionModePage() {
                         ),
                     modifier = Modifier.animateItem(),
                 ) {
-                    CardGroup {
-                        DiffusionSearchFallback.entries.forEachIndexed { index, value ->
-                            item(
-                                onClick = {
-                                    scope.launch {
-                                        settingsStore.update { it.copy(diffusionSearchFallback = value) }
-                                    }
-                                },
-                                headlineContent = { Text(value.label()) },
-                                supportingContent = { Text(value.detail()) },
-                                trailingContent = {
-                                    if (settings.diffusionSearchFallback == value) {
-                                        Icon(
-                                            imageVector = HugeIcons.Tick02,
-                                            contentDescription = "当前",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                },
-                            )
-                        }
-                    }
+                    OptionPickerCard(
+                        options = DiffusionSearchFallback.entries.map { value ->
+                            PickerOption(value, value.label(), value.detail())
+                        },
+                        selected = settings.diffusionSearchFallback,
+                        onSelect = pageState::setSearchFallback,
+                    )
                 }
             }
 

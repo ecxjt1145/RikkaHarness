@@ -83,11 +83,12 @@ fun ToolCatalogPage() {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val scope = rememberCoroutineScope()
 
-    var query by remember { mutableStateOf("") }
-    // 不能把 settings.assistants 当 key：改一次三态它就会变，选中项会被弹回第一个
-    var assistantId by remember { mutableStateOf(settings.assistants.firstOrNull()?.id) }
-    var expandedServers by remember { mutableStateOf(emptySet<String>()) }
-    var expandedEntries by remember { mutableStateOf(emptySet<String>()) }
+    // 展开状态、搜索词、当前助手收在 ToolCatalogState 里，见同目录 ToolCatalogState.kt
+    val pageState = rememberToolCatalogState(settings.assistants.firstOrNull()?.id)
+    val query = pageState.query
+    val assistantId = pageState.assistantId
+    val expandedServers = pageState.expandedServers
+    val expandedEntries = pageState.expandedEntries
 
     val assistant = settings.assistants.firstOrNull { it.id == assistantId }
         ?: settings.assistants.firstOrNull()
@@ -170,7 +171,7 @@ fun ToolCatalogPage() {
             item(key = "search") {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = { pageState.query = it },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("按名称或说明搜索") },
                     leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
@@ -192,7 +193,7 @@ fun ToolCatalogPage() {
                             settings.assistants.forEach { item ->
                                 val selected = item.id == assistant?.id
                                 Surface(
-                                    onClick = { assistantId = item.id },
+                                    onClick = { pageState.selectAssistant(item.id) },
                                     shape = RoundedCornerShape(50),
                                     color = if (selected) MaterialTheme.colorScheme.secondary
                                     else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -217,13 +218,7 @@ fun ToolCatalogPage() {
                     is CatalogRow.GroupHeader -> GroupHeader(row)
                     is CatalogRow.ServerHeader -> ServerHeaderRow(
                         row = row,
-                        onToggle = {
-                            expandedServers = if (row.name in expandedServers) {
-                                expandedServers - row.name
-                            } else {
-                                expandedServers + row.name
-                            }
-                        },
+                        onToggle = { pageState.toggleServer(row.name) },
                         onSetServer = { setServerExposure(row.name, it) },
                     )
 
@@ -233,13 +228,7 @@ fun ToolCatalogPage() {
                             entry = row.entry,
                             depth = row.depth,
                             expanded = expanded,
-                            onToggle = {
-                                expandedEntries = if (expanded) {
-                                    expandedEntries - row.entry.id
-                                } else {
-                                    expandedEntries + row.entry.id
-                                }
-                            },
+                            onToggle = { pageState.toggleEntry(row.entry.id) },
                             onPick = { setExposure(row.entry, it) },
                             onReset = { resetInheritance(row.entry) },
                         )

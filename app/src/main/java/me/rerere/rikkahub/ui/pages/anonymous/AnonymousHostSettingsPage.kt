@@ -67,6 +67,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.FilterChip
 import me.rerere.rikkahub.data.anonymous.AnonymousToolPreset
+import me.rerere.rikkahub.ui.components.ui.LocalToolChipGrid
+import me.rerere.rikkahub.ui.components.ui.ToolChipGrid
+import me.rerere.rikkahub.ui.components.ui.ToolChipItem
+import me.rerere.rikkahub.ui.components.tools.ToolPresetEditor
+import me.rerere.rikkahub.ui.components.tools.rememberToolPresetDraft
 import me.rerere.rikkahub.data.anonymous.anonymousHostConfigFor
 import me.rerere.rikkahub.data.anonymous.capabilitySummary
 import me.rerere.rikkahub.data.anonymous.fromAssistant
@@ -437,9 +442,16 @@ private fun DefaultLocalToolsCard(
     onUpdate: ((AnonymousHostConfig) -> AnonymousHostConfig) -> Unit,
 ) {
     SectionTitle("本地工具")
-    LocalToolChips(
+    LocalToolChipGrid(
         selected = config.defaultLocalTools,
-        onChange = { tools -> onUpdate { it.copy(defaultLocalTools = tools) } },
+        onToggle = { option, checked ->
+            onUpdate { current ->
+                current.copy(
+                    defaultLocalTools = if (checked) current.defaultLocalTools + option
+                    else current.defaultLocalTools - option
+                )
+            }
+        },
     )
 }
 
@@ -450,10 +462,10 @@ private fun DefaultMcpCard(
     onUpdate: ((AnonymousHostConfig) -> AnonymousHostConfig) -> Unit,
 ) {
     SectionTitle("MCP 服务器")
-    CompactChipGrid(
-        titles = mcpServers.map { it.id.toString() to it.displayName() },
+    ToolChipGrid(
+        items = mcpServers.map { ToolChipItem(it.id.toString(), it.displayName()) },
         selected = config.defaultMcpServers.mapTo(HashSet()) { it.toString() },
-        emptyHint = "尚未配置 MCP 服务器",
+        emptyText = "尚未配置 MCP 服务器",
         onToggle = { key, checked ->
             val id = mcpServers.first { it.id.toString() == key }.id
             onUpdate { current ->
@@ -476,10 +488,10 @@ private fun DefaultSkillsCard(
     onUpdate: ((AnonymousHostConfig) -> AnonymousHostConfig) -> Unit,
 ) {
     SectionTitle("Skills")
-    CompactChipGrid(
-        titles = skills.map { it.name to it.name },
+    ToolChipGrid(
+        items = skills.map { ToolChipItem(it.name, it.name) },
         selected = config.defaultSkills,
-        emptyHint = "没有可用的 Skill",
+        emptyText = "没有可用的 Skill",
         onToggle = { name, checked ->
             onUpdate { current ->
                 current.copy(
@@ -729,65 +741,6 @@ private fun EmptyHint(text: String) {
     )
 }
 
-/**
- * 紧凑多选网格。
- *
- * 原来每个工具是一整张卡片（图标+标题+被截断的描述+开关），11 个本地工具要滚三屏，
- * 而且描述被 maxLines=1 截成「读取当前日期、星期、时…」，既占地方又没读全。
- * 改成 FilterChip 网格后同样 11 个占三到四行，一屏能看全。
- *
- * 描述没有丢：工具管理页里每个条目都有完整说明，这里只需要「开还是关」。
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CompactChipGrid(
-    titles: List<Pair<String, String>>,
-    selected: Set<String>,
-    emptyHint: String,
-    onToggle: (String, Boolean) -> Unit,
-) {
-    if (titles.isEmpty()) {
-        Text(
-            text = emptyHint,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        return
-    }
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-        titles.forEach { (key, title) ->
-            val checked = key in selected
-            FilterChip(
-                selected = checked,
-                onClick = { onToggle(key, !checked) },
-                label = { Text(title, style = MaterialTheme.typography.labelLarge) },
-            )
-        }
-    }
-}
-
-/** 本地工具：key 用枚举的 toString，和 [LOCAL_TOOL_OPTIONS] 里的顺序一致。 */
-@Composable
-private fun LocalToolChips(
-    selected: List<LocalToolOption>,
-    onChange: (List<LocalToolOption>) -> Unit,
-) {
-    val selectedKeys = selected.mapTo(HashSet()) { it.toString() }
-    CompactChipGrid(
-        titles = LOCAL_TOOL_OPTIONS.map { it.toString() to localToolLabel(it) },
-        selected = selectedKeys,
-        emptyHint = "没有可选的本地工具",
-        onToggle = { key, checked ->
-            val option = LOCAL_TOOL_OPTIONS.first { it.toString() == key }
-            onChange(if (checked) selected + option else selected - option)
-        },
-    )
-}
-
 private val LOCAL_TOOL_OPTIONS = listOf(
     LocalToolOption.TimeInfo,
     LocalToolOption.JavascriptEngine,
@@ -971,83 +924,23 @@ private fun ToolPresetDialog(
     onDismiss: () -> Unit,
     onSave: (AnonymousToolPreset) -> Unit,
 ) {
-    var name by remember(initial.id) { mutableStateOf(initial.name) }
-    var description by remember(initial.id) { mutableStateOf(initial.description) }
-    var enabled by remember(initial.id) { mutableStateOf(initial.enabled) }
-    var localTools by remember(initial.id) { mutableStateOf(initial.localTools) }
-    var mcpServers by remember(initial.id) { mutableStateOf(initial.mcpServers) }
-    var selectedSkills by remember(initial.id) { mutableStateOf(initial.skills) }
+    // 编辑状态在 ToolPresetDraft 这个普通类里，弹窗只是它的一种容器。
+    // 想换成整页或侧栏，换掉外面这层即可，ToolPresetEditor 本身不用动。
+    val draft = rememberToolPresetDraft(initial)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial.name.isBlank()) "新建工具预设" else "编辑工具预设") },
+        title = { Text(if (draft.isNew) "新建工具预设" else "编辑工具预设") },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("名称") },
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("用途说明（宿主 AI 会据此判断）") },
-                    minLines = 2,
-                    maxLines = 4,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("启用")
-                    Switch(checked = enabled, onCheckedChange = { enabled = it })
-                }
-                Text("本地工具", style = MaterialTheme.typography.titleSmall)
-                LocalToolChips(selected = localTools, onChange = { localTools = it })
-                Text("MCP 服务器", style = MaterialTheme.typography.titleSmall)
-                CompactChipGrid(
-                    titles = settings.mcpServers.map { it.id.toString() to it.displayName() },
-                    selected = mcpServers.mapTo(HashSet()) { it.toString() },
-                    emptyHint = "未配置 MCP 服务器",
-                    onToggle = { key, checked ->
-                        val id = settings.mcpServers.first { it.id.toString() == key }.id
-                        mcpServers = if (checked) mcpServers + id else mcpServers - id
-                    },
-                )
-                Text("Skills", style = MaterialTheme.typography.titleSmall)
-                CompactChipGrid(
-                    titles = skills.map { it.name to it.name },
-                    selected = selectedSkills,
-                    emptyHint = "没有可用 Skill",
-                    onToggle = { name, checked ->
-                        selectedSkills = if (checked) selectedSkills + name else selectedSkills - name
-                    },
-                )
-            }
+            ToolPresetEditor(
+                draft = draft,
+                servers = settings.mcpServers,
+                skills = skills,
+            )
         },
         confirmButton = {
             TextButton(
-                onClick = {
-                    onSave(
-                        initial.copy(
-                            name = name.trim(),
-                            description = description.trim(),
-                            enabled = enabled,
-                            localTools = localTools,
-                            mcpServers = mcpServers,
-                            skills = selectedSkills,
-                        )
-                    )
-                },
-                enabled = name.isNotBlank() && description.isNotBlank(),
+                onClick = { onSave(draft.toPreset()) },
+                enabled = draft.name.isNotBlank() && draft.description.isNotBlank(),
             ) { Text("保存") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
