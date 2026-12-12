@@ -9,6 +9,9 @@ import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogEntry
 import me.rerere.rikkahub.data.ai.tools.applying
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogGroup
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogContent
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogPlacement
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogScope
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -43,6 +46,22 @@ class DiffusionModeState(
         scope.launch {
             store.update { it.copy(diffusionGuideStyle = value) }
         }
+    }
+
+    fun setCatalogContent(value: CatalogContent) {
+        scope.launch { store.update { it.copy(diffusionCatalogContent = value) } }
+    }
+
+    fun setCatalogPlacement(value: CatalogPlacement) {
+        scope.launch { store.update { it.copy(diffusionCatalogPlacement = value) } }
+    }
+
+    fun setCatalogScope(value: CatalogScope) {
+        scope.launch { store.update { it.copy(diffusionCatalogScope = value) } }
+    }
+
+    fun setCatalogTopN(value: Int) {
+        scope.launch { store.update { it.copy(diffusionCatalogTopN = value.coerceIn(1, 50)) } }
     }
 
     fun setToolExposure(entry: ToolCatalogEntry, exposure: McpExposure) {

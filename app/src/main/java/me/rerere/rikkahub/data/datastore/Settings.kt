@@ -10,6 +10,9 @@ import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.anonymous.AnonymousHostConfig
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogContent
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogPlacement
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogScope
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_OCR_PROMPT
@@ -190,6 +193,14 @@ data class Settings(
      * 引导写在工具定义里，不写系统提示词——后者参与 persona 锚定。
      */
     val diffusionGuideStyle: DiffusionGuideStyle = DiffusionGuideStyle.STANDARD,
+    /** 未挂载工具的目录要不要写进 diffusion_mode 的描述。 */
+    val diffusionCatalogContent: CatalogContent = CatalogContent.OFF,
+    /** 目录写进 description 还是 parameters 的 enum。 */
+    val diffusionCatalogPlacement: CatalogPlacement = CatalogPlacement.DESCRIPTION,
+    /** 注入覆盖多少条目。 */
+    val diffusionCatalogScope: CatalogScope = CatalogScope.ALL,
+    /** TOP_N 档位下每个分类取几条。 */
+    val diffusionCatalogTopN: Int = 5,
     /**
      * 用户自己写的一行摘要，key 见 [me.rerere.rikkahub.data.ai.tools.catalogEntryId]。
      *

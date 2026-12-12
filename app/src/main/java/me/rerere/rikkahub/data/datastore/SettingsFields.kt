@@ -4,6 +4,9 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
+import me.rerere.rikkahub.data.ai.tools.diffusion.catalogContentOf
+import me.rerere.rikkahub.data.ai.tools.diffusion.catalogPlacementOf
+import me.rerere.rikkahub.data.ai.tools.diffusion.catalogScopeOf
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionGuideStyleOf
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionSearchFallbackOf
 import me.rerere.rikkahub.data.ai.tools.diffusion.serialName
@@ -212,6 +215,30 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
             encode = { it.serialName() },
             decode = { diffusionGuideStyleOf(it) },
         ),
+        SettingsField(
+            DIFFUSION_CATALOG_CONTENT,
+            Settings::diffusionCatalogContent,
+            { copy(diffusionCatalogContent = it) },
+            encode = { it.serialName() },
+            decode = { catalogContentOf(it) },
+        ),
+        SettingsField(
+            DIFFUSION_CATALOG_PLACEMENT,
+            Settings::diffusionCatalogPlacement,
+            { copy(diffusionCatalogPlacement = it) },
+            encode = { it.serialName() },
+            decode = { catalogPlacementOf(it) },
+        ),
+        SettingsField(
+            DIFFUSION_CATALOG_SCOPE,
+            Settings::diffusionCatalogScope,
+            { copy(diffusionCatalogScope = it) },
+            encode = { it.serialName() },
+            decode = { catalogScopeOf(it) },
+        ),
+        plain(DIFFUSION_CATALOG_TOP_N, Settings::diffusionCatalogTopN) {
+            copy(diffusionCatalogTopN = it)
+        },
         json(ENABLED_FILE_WHITELIST_PRESETS, Settings::enabledFileWhitelistPresets) {
             copy(enabledFileWhitelistPresets = it)
         },

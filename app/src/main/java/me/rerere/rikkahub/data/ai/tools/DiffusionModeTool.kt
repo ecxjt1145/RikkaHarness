@@ -19,7 +19,12 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeEvent
 import me.rerere.rikkahub.data.ai.tools.diffusion.buildRecentChangesSection
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogContent
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogPlacement
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogScope
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
+import me.rerere.rikkahub.data.ai.tools.diffusion.buildCatalogBlock
+import me.rerere.rikkahub.data.ai.tools.diffusion.buildCatalogEnum
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionCategoryCount
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionGuideText
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
@@ -28,7 +33,7 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.planSearch
 import me.rerere.rikkahub.data.ai.tools.diffusion.serialName
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionUnmountReportLine
 
-const val TOOL_CATALOG_TOOL_NAME = "tool_catalog"
+const val DIFFUSION_MODE_TOOL_NAME = "diffusion_mode"
 
 private const val MAX_LIST_RESULTS = 50
 private const val DEFAULT_LIST_RESULTS = 20
@@ -83,6 +88,18 @@ interface DiffusionToolController {
 
     /** 目录引导的详细程度，来自设置页。 */
     fun guideStyle(): DiffusionGuideStyle = DiffusionGuideStyle.STANDARD
+
+    /** 未挂载目录要不要写进描述。 */
+    fun catalogContent(): CatalogContent = CatalogContent.OFF
+
+    /** 写进 description 还是 parameters 的 enum。 */
+    fun catalogPlacement(): CatalogPlacement = CatalogPlacement.DESCRIPTION
+
+    /** 注入覆盖多少条目。 */
+    fun catalogScope(): CatalogScope = CatalogScope.ALL
+
+    /** TOP_N 档位每类取几条。 */
+    fun catalogTopN(): Int = 5
 }
 
 /**
@@ -92,10 +109,24 @@ interface DiffusionToolController {
  * 挂载状态一变它就在变，加这段不额外增加缓存失效面；而系统提示词参与 persona 锚定，
  * 往里塞功能说明会和用户自己的人格设定打架。
  */
-fun createToolCatalogTool(controller: DiffusionToolController): Tool = Tool(
-    name = TOOL_CATALOG_TOOL_NAME,
+fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
+    name = DIFFUSION_MODE_TOOL_NAME,
     description = buildString {
         append(diffusionGuideText(controller.guideStyle(), diffusionCategoryCount(controller.entries())))
+        // 未挂载目录：只有选了 description / both 才写进来
+        if (controller.catalogPlacement() != CatalogPlacement.SCHEMA_ENUM) {
+            val block = buildCatalogBlock(
+                allEntries = controller.entries(),
+                content = controller.catalogContent(),
+                scope = controller.catalogScope(),
+                topN = controller.catalogTopN(),
+                categoryOf = ::categoryOf,
+            )
+            if (block.isNotBlank()) {
+                append("\n\n")
+                append(block)
+            }
+        }
         append("\n\n")
         append("Nothing here executes a hidden tool: loading one only makes it appear in your ")
         append("tool list from the next step, with its own schema. ")
@@ -157,6 +188,28 @@ fun createToolCatalogTool(controller: DiffusionToolController): Tool = Tool(
                     put("type", "integer")
                     put("description", "Maximum results, default $DEFAULT_LIST_RESULTS, max $MAX_LIST_RESULTS.")
                 })
+                // 目录写进 schema 时把名字放进这个参数的 enum。
+                // 参数名不能叫 catalog：action 已经有 catalog 这个值了。
+                if (controller.catalogPlacement() != CatalogPlacement.DESCRIPTION) {
+                    val names = buildCatalogEnum(
+                        allEntries = controller.entries(),
+                        scope = controller.catalogScope(),
+                        topN = controller.catalogTopN(),
+                        categoryOf = ::categoryOf,
+                    )
+                    if (names.isNotEmpty()) {
+                        put("entries", buildJsonObject {
+                            put("type", "string")
+                            put("enum", buildJsonArray { names.forEach { add(it) } })
+                            put(
+                                "description",
+                                "Optional. Exact name of an entry to load or unload. " +
+                                    "The enum lists what is registered but not loaded right now; " +
+                                    "\"*\" and \"prefix*\" also work.",
+                            )
+                        })
+                    }
+                }
             },
         )
     },
@@ -192,7 +245,8 @@ private fun resolveAction(params: JsonObject): String {
 
 private fun namesOf(params: JsonObject): List<String> {
     // `name` 是单名旧字段，老会话里可能还在用
-    val raw = params["names"] ?: params["name"] ?: return emptyList()
+    // `entries` 是 schema 注入时给模型看的名字清单，语义和 names 相同
+    val raw = params["names"] ?: params["entries"] ?: params["name"] ?: return emptyList()
     val values = when (raw) {
         is JsonArray -> raw.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
         is JsonPrimitive -> listOfNotNull(raw.contentOrNull)
@@ -813,14 +867,14 @@ suspend fun diffusionGateMessage(
     val entry = controller.entries().firstOrNull { it.name == name } ?: return null
     if (entry.name in controller.mountedNames()) return null
     // 目录工具本身不可见时，让它去调一个是做不到的
-    if (TOOL_CATALOG_TOOL_NAME !in visible) return null
+    if (DIFFUSION_MODE_TOOL_NAME !in visible) return null
     return buildString {
         append("Blocked before execution: this call did not run.\n")
         append("`$name` is registered but not loaded, so it is not in your tool list yet.\n\n")
         append("Currently visible: ")
         append(visible.joinToString(", ") { "`$it`" })
         append("\n\nLoad it: ")
-        append("`$TOOL_CATALOG_TOOL_NAME({\"names\": [\"$name\"]})`\n")
+        append("`$DIFFUSION_MODE_TOOL_NAME({\"names\": [\"$name\"]})`\n")
         append("Then call it directly from the next step, not through the catalogue.")
         if (entry.line.isNotBlank()) {
             append("\n\nWhat it does: ")

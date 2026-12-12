@@ -35,6 +35,9 @@ import me.rerere.hugeicons.stroke.Add01
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogGroup
 import me.rerere.rikkahub.data.ai.tools.buildToolCatalog
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogContent
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogPlacement
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogScope
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionGuideText
@@ -51,6 +54,17 @@ import me.rerere.rikkahub.ui.components.ui.PickerOption
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.compose.koinInject
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Slider
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import kotlin.math.roundToInt
+import me.rerere.rikkahub.data.ai.tools.DiffusionEntry
+import me.rerere.rikkahub.data.ai.tools.diffusion.buildCatalogBlock
+import me.rerere.rikkahub.data.ai.tools.diffusion.buildCatalogEnum
+import me.rerere.rikkahub.data.ai.tools.diffusion.estimateCatalogTokens
+import androidx.compose.ui.Alignment
+import me.rerere.rikkahub.data.ai.tools.ToolCatalogEntry
 
 private enum class DiffusionTab(val title: String) {
     TOOLS("工具"),
@@ -174,6 +188,86 @@ fun SettingDiffusionModePage() {
                                 }
                                 .size,
                         )
+                    }
+
+                    // ── 目录注入：三个维度各自独立 ──────────────────────
+                    item(key = "catalog-content-hint") {
+                        SectionHint(
+                            title = "目录内容",
+                            text = "未挂载的工具要不要写进 diffusion_mode 的描述里，让模型一开始就知道有什么。" +
+                                "写进去省掉一次「先查目录」的往返，代价是每轮都付这段 token。",
+                            topPadding = 20.dp,
+                        )
+                    }
+
+                    item(key = "catalog-content-picker") {
+                        OptionPickerCard(
+                            options = CatalogContent.entries.map { value ->
+                                PickerOption(value, value.label(), value.detail())
+                            },
+                            selected = settings.diffusionCatalogContent,
+                            onSelect = pageState::setCatalogContent,
+                        )
+                    }
+
+                    // 只有选了注入，后面两个维度才有意义
+                    if (settings.diffusionCatalogContent != CatalogContent.OFF) {
+                        item(key = "catalog-placement-hint") {
+                            SectionHint(
+                                title = "写入位置",
+                                text = "描述是散文，模型读起来自然；schema enum 是结构化的，" +
+                                    "模型传错会被挡下，而且只放名字，改摘要不影响它。",
+                                topPadding = 16.dp,
+                            )
+                        }
+
+                        item(key = "catalog-placement-picker") {
+                            OptionPickerCard(
+                                options = CatalogPlacement.entries.map { value ->
+                                    PickerOption(value, value.label(), value.detail())
+                                },
+                                selected = settings.diffusionCatalogPlacement,
+                                onSelect = pageState::setCatalogPlacement,
+                            )
+                        }
+
+                        item(key = "catalog-scope-hint") {
+                            SectionHint(
+                                title = "覆盖范围",
+                                text = "全部条目最省事但最费 token；每类前 N 条是折中；" +
+                                    "只写分类不写名字不会产生锚点，但模型仍得再查一次。",
+                                topPadding = 16.dp,
+                            )
+                        }
+
+                        item(key = "catalog-scope-picker") {
+                            OptionPickerCard(
+                                options = CatalogScope.entries.map { value ->
+                                    PickerOption(value, value.label(), value.detail())
+                                },
+                                selected = settings.diffusionCatalogScope,
+                                onSelect = pageState::setCatalogScope,
+                            )
+                        }
+
+                        if (settings.diffusionCatalogScope == CatalogScope.TOP_N) {
+                            item(key = "catalog-topn") {
+                                TopNSlider(
+                                    value = settings.diffusionCatalogTopN,
+                                    onChange = pageState::setCatalogTopN,
+                                )
+                            }
+                        }
+
+                        item(key = "catalog-preview") {
+                            CatalogInjectionPreview(
+                                entries = entries,
+                                content = settings.diffusionCatalogContent,
+                                placement = settings.diffusionCatalogPlacement,
+                                scope = settings.diffusionCatalogScope,
+                                topN = settings.diffusionCatalogTopN,
+                            )
+                        }
                     }
 
                     // 检索行为：查不到之后给什么。属于「工具」，不属于「目录」。
@@ -302,6 +396,182 @@ private fun GuidePreviewCard(style: DiffusionGuideStyle, categories: Int) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+    }
+}
+
+// ── 目录注入相关的小组件 ─────────────────────────────────────
+
+/** 一段小标题 + 说明，用于把三个维度分开。 */
+@Composable
+private fun SectionHint(title: String, text: String, topPadding: Dp = 16.dp) {
+    Column(modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = topPadding, bottom = 8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** 每类取几条。用滑杆而不是输入框：范围小、只需要粗调。 */
+@Composable
+private fun TopNSlider(value: Int, onChange: (Int) -> Unit) {
+    Column(modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "每个分类取",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "$value 条",
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.roundToInt()) },
+            valueRange = 1f..20f,
+            steps = 18,
+        )
+    }
+}
+
+private fun CatalogContent.label(): String = when (this) {
+    CatalogContent.OFF -> "不注入"
+    CatalogContent.NAME_HINT -> "名字 + 简短提示"
+    CatalogContent.NAME_ONLY -> "只有名字"
+}
+
+private fun CatalogContent.detail(): String = when (this) {
+    CatalogContent.OFF ->
+        "模型只能主动调用才知道有什么。最省 token，但容易绕路"
+    CatalogContent.NAME_HINT ->
+        "信息最全，但摘要进了前缀——改摘要会让当前会话的缓存失效"
+    CatalogContent.NAME_ONLY ->
+        "体积小，改摘要也不影响前缀。想知道细节再让它 search"
+}
+
+private fun CatalogPlacement.label(): String = when (this) {
+    CatalogPlacement.DESCRIPTION -> "描述（description）"
+    CatalogPlacement.SCHEMA_ENUM -> "schema 参数 enum"
+    CatalogPlacement.BOTH -> "两处都写"
+}
+
+private fun CatalogPlacement.detail(): String = when (this) {
+    CatalogPlacement.DESCRIPTION ->
+        "写成一段话。模型读着顺，但不会被约束"
+    CatalogPlacement.SCHEMA_ENUM ->
+        "把名字放进 entries 参数的 enum。传错会被挡下，且只放名字"
+    CatalogPlacement.BOTH ->
+        "重复付费，只在调试时用"
+}
+
+private fun CatalogScope.label(): String = when (this) {
+    CatalogScope.ALL -> "全部条目"
+    CatalogScope.TOP_N -> "每类前 N 条"
+    CatalogScope.CATEGORIES -> "只写分类和数量"
+}
+
+private fun CatalogScope.detail(): String = when (this) {
+    CatalogScope.ALL ->
+        "一次说清，但条目多时体积大"
+    CatalogScope.TOP_N ->
+        "只列每类最常见的几个，体积和覆盖折中"
+    CatalogScope.CATEGORIES ->
+        "不给名字就不产生锚点，但模型还得再查一次"
+}
+
+/** 把当前配置下模型实际会看到的内容显示出来，附体积估算。 */
+@Composable
+private fun CatalogInjectionPreview(
+    entries: List<ToolCatalogEntry>,
+    content: CatalogContent,
+    placement: CatalogPlacement,
+    scope: CatalogScope,
+    topN: Int,
+) {
+    // 预览按条目 id 造一个和运行时一致的形状
+    val injected = remember(entries, content, placement, scope, topN) {
+        entries.map { entry ->
+            DiffusionEntry(
+                name = entry.title,
+                id = entry.id,
+                description = entry.description,
+                summary = entry.summary,
+                kind = entry.group.name.lowercase(),
+                server = entry.subgroup,
+            )
+        }
+    }
+    val categoryOf: (DiffusionEntry) -> String = { e ->
+        e.server?.takeIf { it.isNotBlank() } ?: e.kind
+    }
+
+    val block = remember(injected, content, placement, scope, topN) {
+        if (placement == CatalogPlacement.SCHEMA_ENUM) "" else
+            buildCatalogBlock(injected, content, scope, topN, categoryOf)
+    }
+    val enumNames = remember(injected, placement, scope, topN) {
+        if (placement == CatalogPlacement.DESCRIPTION) emptyList()
+        else buildCatalogEnum(injected, scope, topN, categoryOf)
+    }
+
+    if (block.isBlank() && enumNames.isEmpty()) return
+
+    val chars = block.length + enumNames.sumOf { it.length + 3 }
+    val tokens = estimateCatalogTokens(chars)
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                text = "模型实际看到的内容",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (block.isNotBlank()) {
+                Text(
+                    text = block,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp),
+                    maxLines = 14,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (enumNames.isNotEmpty()) {
+                Text(
+                    text = "schema enum：${enumNames.size} 个名字",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                Text(
+                    text = enumNames.take(12).joinToString(", ") +
+                        if (enumNames.size > 12) " …" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = "$chars 字符 · 约 $tokens tokens（每轮）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 8.dp),
             )
         }
     }

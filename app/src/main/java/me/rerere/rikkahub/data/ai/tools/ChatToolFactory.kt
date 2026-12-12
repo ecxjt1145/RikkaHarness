@@ -16,6 +16,9 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecycleEngine
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionMountState
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionRuntimeSnapshot
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogContent
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogPlacement
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogScope
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
@@ -344,6 +347,14 @@ class ChatToolFactory(
         override fun searchFallback(): DiffusionSearchFallback = settings.diffusionSearchFallback
 
         override fun guideStyle(): DiffusionGuideStyle = settings.diffusionGuideStyle
+
+        override fun catalogContent(): CatalogContent = settings.diffusionCatalogContent
+
+        override fun catalogPlacement(): CatalogPlacement = settings.diffusionCatalogPlacement
+
+        override fun catalogScope(): CatalogScope = settings.diffusionCatalogScope
+
+        override fun catalogTopN(): Int = settings.diffusionCatalogTopN
 
         /** 追加事件、按上限裁剪，并写回会话配置。 */
         private suspend fun recordChanges(events: List<DiffusionChangeEvent>) {
