@@ -130,6 +130,7 @@ import me.rerere.rikkahub.ui.pages.anonymous.AnonymousEditPage
 import me.rerere.rikkahub.ui.pages.anonymous.AnonymousHostSettingsPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSessionPoolPage
 import me.rerere.rikkahub.ui.pages.setting.SettingDiffusionModePage
+import me.rerere.rikkahub.ui.pages.setting.ToolCatalogPage
 import me.rerere.rikkahub.ui.pages.setting.DiffusionPresetEditorPage
 import me.rerere.rikkahub.ui.pages.setting.SettingModelPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPage
@@ -548,6 +549,10 @@ class RouteActivity : ComponentActivity() {
                                 SettingDiffusionModePage()
                             }
 
+                            entry<Screen.SettingToolCatalog> {
+                                ToolCatalogPage()
+                            }
+
                             entry<Screen.DiffusionPresetEditor> { key ->
                                 DiffusionPresetEditorPage(presetId = key.presetId)
                             }
@@ -822,6 +827,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingDiffusionMode : Screen
+
+    @Serializable
+    data object SettingToolCatalog : Screen
 
     @Serializable
     data class DiffusionPresetEditor(val presetId: String) : Screen

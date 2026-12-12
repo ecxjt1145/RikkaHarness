@@ -49,6 +49,7 @@ import me.rerere.hugeicons.stroke.AiMagic
 import me.rerere.hugeicons.stroke.Alert01
 import me.rerere.hugeicons.stroke.Book01
 import me.rerere.hugeicons.stroke.Book03
+import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.hugeicons.stroke.Bookshelf01
 import me.rerere.hugeicons.stroke.Brain02
 import me.rerere.hugeicons.stroke.Clapping01
@@ -279,6 +280,12 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         leadingContent = { CardGroupIcon(HugeIcons.MessageMultiple01, containerColor = containerColor, contentColor = contentColor) },
                         supportingContent = { Text(stringResource(R.string.setting_page_session_pool_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_page_session_pool)) },
+                    )
+                    item(
+                        onClick = { navController.navigate(Screen.SettingToolCatalog) },
+                        leadingContent = { CardGroupIcon(HugeIcons.Puzzle, containerColor = containerColor, contentColor = contentColor) },
+                        supportingContent = { Text("按 MCP / 助手工具 / 技能分组，逐个设置暴露、隐藏或禁用") },
+                        headlineContent = { Text("工具管理") },
                     )
                     item(
                         onClick = { navController.navigate(Screen.SettingDiffusionMode) },
