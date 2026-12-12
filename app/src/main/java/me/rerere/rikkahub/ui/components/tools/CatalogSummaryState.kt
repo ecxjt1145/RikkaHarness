@@ -21,12 +21,33 @@ class CatalogSummaryState(entries: List<ToolCatalogEntry>) {
     var expanded by mutableStateOf(emptySet<String>())
         private set
 
+    /** MCP 的服务器分组也折叠，否则 71 个工具一次性铺开就是一团粥。 */
+    var expandedServers by mutableStateOf(emptySet<String>())
+        private set
+
     private val drafts = mutableStateMapOf<String, String>()
 
     private val saved = entries.associate { it.id to it.summary }
 
     fun updateQuery(value: String) {
         query = value
+    }
+
+    fun toggleServer(name: String) {
+        expandedServers = if (name in expandedServers) expandedServers - name else expandedServers + name
+    }
+
+    /** 全折叠 / 全展开，方便一次看清单。 */
+    fun collapseAllServers() {
+        expandedServers = emptySet()
+    }
+
+    fun expandAllServers(names: Collection<String>) {
+        expandedServers = names.toSet()
+    }
+
+    fun collapseAllEntries() {
+        expanded = emptySet()
     }
 
     fun toggleEntry(id: String) {

@@ -6,6 +6,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +92,39 @@ fun LazyListScope.catalogSummaryItems(
         }
     }
 
+    // 每条折叠时也要能一眼看出「写了多少」，所以先算好
+    val serverNames = visible
+        .filter { it.group == ToolCatalogGroup.MCP }
+        .mapNotNull { it.subgroup }
+        .distinct()
+        .sorted()
+
+    item(key = "summary-bulk") {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "全部折叠",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable { state.collapseAllServers(); state.collapseAllEntries() }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+            Text(
+                text = "展开全部服务器",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable { state.expandAllServers(serverNames) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+        }
+    }
+
     ToolCatalogGroup.entries.forEach { group ->
         val inGroup = visible.filter { it.group == group }
         if (inGroup.isEmpty()) return@forEach
@@ -117,20 +152,31 @@ fun LazyListScope.catalogSummaryItems(
             }
         }
 
-        items(inGroup, key = { "summary-${it.id}" }) { entry ->
-            val expanded = entry.id in state.expanded
-            SummaryCard(
-                entry = entry,
-                draft = state.draftOf(entry),
-                expanded = expanded,
-                onToggle = { state.toggleEntry(entry.id) },
-                onDraftChange = { state.setDraft(entry.id, it) },
-                onSave = { onCommit(entry, state.draftOf(entry)) },
-                onClear = {
-                    state.setDraft(entry.id, "")
-                    onCommit(entry, "")
-                },
-            )
+        if (group != ToolCatalogGroup.MCP) {
+            // 本地工具和技能没有子分组，直接列
+            items(inGroup, key = { "summary-${it.id}" }) { entry ->
+                SummaryRow(entry, state, onCommit)
+            }
+            return@forEach
+        }
+
+        // MCP 和「工具」Tab 一样是 server → tool 两级，否则 71 条一次铺开没法用
+        inGroup.groupBy { it.subgroup.orEmpty() }.toSortedMap().forEach { (server, tools) ->
+            val serverOpen = server in state.expandedServers
+            item(key = "summary-server-$server") {
+                ServerSummaryHeader(
+                    name = server,
+                    written = tools.count { it.summary.isNotBlank() },
+                    total = tools.size,
+                    expanded = serverOpen,
+                    onToggle = { state.toggleServer(server) },
+                )
+            }
+            if (serverOpen) {
+                items(tools, key = { "summary-${it.id}" }) { entry ->
+                    SummaryRow(entry, state, onCommit)
+                }
+            }
         }
     }
 
@@ -153,6 +199,68 @@ fun LazyListScope.catalogSummaryItems(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun SummaryRow(
+    entry: ToolCatalogEntry,
+    state: CatalogSummaryState,
+    onCommit: (entry: ToolCatalogEntry, text: String) -> Unit,
+) {
+    val expanded = entry.id in state.expanded
+    SummaryCard(
+        entry = entry,
+        draft = state.draftOf(entry),
+        expanded = expanded,
+        onToggle = { state.toggleEntry(entry.id) },
+        onDraftChange = { state.setDraft(entry.id, it) },
+        onSave = { onCommit(entry, state.draftOf(entry)) },
+        onClear = {
+            state.setDraft(entry.id, "")
+            onCommit(entry, "")
+        },
+    )
+}
+
+/** MCP 服务器那一行：折叠时也能看出写了多少条摘要。 */
+@Composable
+private fun ServerSummaryHeader(
+    name: String,
+    written: Int,
+    total: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    Surface(
+        onClick = onToggle,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "已写 $written/$total",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (written == 0) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                )
+            }
+            Chevron(expanded)
         }
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -90,23 +91,18 @@ fun SettingDiffusionModePage() {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("扩散模式") },
-                navigationIcon = { BackButton() },
-                scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors,
-            )
-        },
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = CustomColors.topBarColors.containerColor,
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            item(key = "tabs") {
-                PrimaryTabRow(selectedTabIndex = tab.ordinal) {
+            Column {
+                LargeFlexibleTopAppBar(
+                    title = { Text("扩散模式") },
+                    navigationIcon = { BackButton() },
+                    scrollBehavior = scrollBehavior,
+                    colors = CustomColors.topBarColors,
+                )
+                // 放 topBar 里而不是列表第一项：列表一滚它就没了，切 Tab 要滑回顶部
+                PrimaryTabRow(
+                    selectedTabIndex = tab.ordinal,
+                    containerColor = CustomColors.topBarColors.containerColor,
+                ) {
                     DiffusionTab.entries.forEach { value ->
                         Tab(
                             selected = tab == value,
@@ -116,7 +112,15 @@ fun SettingDiffusionModePage() {
                     }
                 }
             }
-
+        },
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = CustomColors.topBarColors.containerColor,
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             when (tab) {
                 DiffusionTab.TOOLS -> {
                     toolCatalogItems(
