@@ -4,7 +4,7 @@ import android.content.Context
 import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.DiffusionToolController
-import me.rerere.rikkahub.data.ai.tools.createDiffusionModeTool
+import me.rerere.rikkahub.data.ai.tools.createToolCatalogTool
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.FilesManager
@@ -111,7 +111,7 @@ class LocalTools(
             tools.addAll(buildAnonymousTools(conversationId))
         }
         if (includeDiffusion && options.contains(LocalToolOption.DiffusionMode) && diffusionController != null) {
-            tools.add(createDiffusionModeTool(diffusionController))
+            tools.add(createToolCatalogTool(diffusionController))
         }
         return tools
     }

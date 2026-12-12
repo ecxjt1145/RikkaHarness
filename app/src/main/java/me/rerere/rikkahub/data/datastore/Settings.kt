@@ -10,6 +10,7 @@ import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.anonymous.AnonymousHostConfig
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_OCR_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_SUGGESTION_PROMPT
@@ -183,6 +184,12 @@ data class Settings(
     val diffusionLifecyclePresets: List<DiffusionLifecyclePreset> = emptyList(),
     /** 目录检索查不到时的回退档位；默认引导档，兜底档需用户显式开启 */
     val diffusionSearchFallback: DiffusionSearchFallback = DiffusionSearchFallback.GUIDED,
+    /**
+     * 目录工具描述里那段引导说多少。
+     *
+     * 引导写在工具定义里，不写系统提示词——后者参与 persona 锚定。
+     */
+    val diffusionGuideStyle: DiffusionGuideStyle = DiffusionGuideStyle.STANDARD,
     /**
      * 用户自己写的一行摘要，key 见 [me.rerere.rikkahub.data.ai.tools.catalogEntryId]。
      *

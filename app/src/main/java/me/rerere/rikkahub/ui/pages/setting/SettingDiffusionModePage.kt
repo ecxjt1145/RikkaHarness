@@ -14,7 +14,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -31,8 +33,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.tools.ToolCatalogGroup
 import me.rerere.rikkahub.data.ai.tools.buildToolCatalog
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
+import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionGuideText
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -136,6 +141,41 @@ fun SettingDiffusionModePage() {
                         footer = null,
                     )
 
+                    item(key = "guide-hint") {
+                        Text(
+                            text = "目录工具的描述里写多少引导。这段文字放在工具定义里，" +
+                                "不放进系统提示词——后者参与人格锚定，不该塞功能说明。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 8.dp),
+                        )
+                    }
+
+                    item(key = "guide-picker") {
+                        OptionPickerCard(
+                            options = DiffusionGuideStyle.entries.map { value ->
+                                PickerOption(value, value.label(), value.detail())
+                            },
+                            selected = settings.diffusionGuideStyle,
+                            onSelect = pageState::setGuideStyle,
+                        )
+                    }
+
+                    item(key = "guide-preview") {
+                        GuidePreviewCard(
+                            style = settings.diffusionGuideStyle,
+                            categories = entries
+                                .mapTo(LinkedHashSet()) { entry ->
+                                    when (entry.group) {
+                                        ToolCatalogGroup.MCP -> entry.subgroup ?: "mcp"
+                                        ToolCatalogGroup.LOCAL -> "local"
+                                        ToolCatalogGroup.SKILL -> "skill"
+                                    }
+                                }
+                                .size,
+                        )
+                    }
+
                     // 检索行为：查不到之后给什么。属于「工具」，不属于「目录」。
                     item(key = "fallback-hint") {
                         Text(
@@ -218,4 +258,51 @@ private fun DiffusionSearchFallback.detail(): String = when (this) {
     DiffusionSearchFallback.FALLBACK ->
         "在引导档之上再多一层：已经指定了分类、分类内仍然没结果时，出示该分类下几条作为兜底。" +
             "容易让模型反复改写查询直到撞上兜底，建议只在调试时开"
+}
+
+private fun DiffusionGuideStyle.label(): String = when (this) {
+    DiffusionGuideStyle.MINIMAL -> "极简"
+    DiffusionGuideStyle.STANDARD -> "标准（默认）"
+    DiffusionGuideStyle.DETAILED -> "详细"
+}
+
+private fun DiffusionGuideStyle.detail(): String = when (this) {
+    DiffusionGuideStyle.MINIMAL ->
+        "只说「有东西没加载」。省 token，但模型经常不知道还能查"
+    DiffusionGuideStyle.STANDARD ->
+        "说清存在、契约和分类数量。多数情况下用这档"
+    DiffusionGuideStyle.DETAILED ->
+        "再加「加载之后直接调、别通过目录转一手」。" +
+            "模型反复把加载调用当成执行调用时，用这档纠正"
+}
+
+/** 把当前档位的引导原文显示出来，省得用户靠猜。 */
+@Composable
+private fun GuidePreviewCard(style: DiffusionGuideStyle, categories: Int) {
+    val text = diffusionGuideText(style, categories)
+    if (text.isBlank()) return
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                text = "模型实际看到的内容",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            Text(
+                text = "${text.length} 字符",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+    }
 }

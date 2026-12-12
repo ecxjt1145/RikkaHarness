@@ -19,13 +19,16 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeEvent
 import me.rerere.rikkahub.data.ai.tools.diffusion.buildRecentChangesSection
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
+import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionCategoryCount
+import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionGuideText
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchOutcome
 import me.rerere.rikkahub.data.ai.tools.diffusion.planSearch
 import me.rerere.rikkahub.data.ai.tools.diffusion.serialName
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionUnmountReportLine
 
-const val DIFFUSION_MODE_TOOL_NAME = "diffusion_mode"
+const val TOOL_CATALOG_TOOL_NAME = "tool_catalog"
 
 private const val MAX_LIST_RESULTS = 50
 private const val DEFAULT_LIST_RESULTS = 20
@@ -77,44 +80,32 @@ interface DiffusionToolController {
 
     /** 检索查不到时的回退档位，来自设置页。 */
     fun searchFallback(): DiffusionSearchFallback = DiffusionSearchFallback.GUIDED
+
+    /** 目录引导的详细程度，来自设置页。 */
+    fun guideStyle(): DiffusionGuideStyle = DiffusionGuideStyle.STANDARD
 }
 
 /**
- * 常驻引导。
+ * 目录工具。
  *
- * 只讲三件事：存在性（目录是你自己的一个工具）、契约（按需启用、不改权限、可撤销）、
- * 形状（按功能分 N 类）。**刻意不出现任何工具名、动作名、参数语法、分类 ID**——
- * 名字是锚点，模型会跳过检索直接扑向被点到的那个，主动发现率反而下降。
- * 这段文本随工具启用而出现，挂载/解挂不改变它，所以不会破坏提示词缓存前缀。
+ * 引导写在 [description] 里而不是系统提示词里：工具定义本来就在请求前缀最前，
+ * 挂载状态一变它就在变，加这段不额外增加缓存失效面；而系统提示词参与 persona 锚定，
+ * 往里塞功能说明会和用户自己的人格设定打架。
  */
-private fun diffusionGuidance(controller: DiffusionToolController): String {
-    val entries = controller.entries()
-    if (entries.isEmpty()) return ""
-    val categories = entries.map { categoryOf(it) }.distinct().size
-    return buildString {
-        append("Additional tools and skills are catalogued but not loaded yet. ")
-        append("The catalogue is one of your own tools: read its schema for the exact calls. ")
-        append("Loading is per conversation, does not change the working directory or permissions, ")
-        append("and can be undone at any time. ")
-        append("It is organised by function and currently holds $categories ")
-        append(if (categories == 1) "category. " else "categories. ")
-        append("When the tools you already have do not cover what you are trying to do, ")
-        append("ask the catalogue what is available before working around the gap.")
-    }
-}
-
-fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
-    name = DIFFUSION_MODE_TOOL_NAME,
-    description = """
-        Catalogue of tools and skills that are registered but not loaded into your tool list.
-        Nothing here executes a hidden tool: loading one only makes it appear in your normal tool
-        list from the next step, with its own schema.
-        Every action takes optional arguments and is inferred when `action` is omitted:
-        names present - load those entries; query or category present - search the catalogue;
-        neither - show the category outline.
-        Every result carries a `report` that says what happened, what is loaded now, and what to do next.
-    """.trimIndent().replace("\n", " "),
-    systemPrompt = { _, _ -> diffusionGuidance(controller) },
+fun createToolCatalogTool(controller: DiffusionToolController): Tool = Tool(
+    name = TOOL_CATALOG_TOOL_NAME,
+    description = buildString {
+        append(diffusionGuideText(controller.guideStyle(), diffusionCategoryCount(controller.entries())))
+        append("\n\n")
+        append("Nothing here executes a hidden tool: loading one only makes it appear in your ")
+        append("tool list from the next step, with its own schema. ")
+        append("Every action takes optional arguments and is inferred when `action` is omitted: ")
+        append("names present - load those entries; query or category present - search the catalogue; ")
+        append("neither - show the category outline. ")
+        append("Every result carries a `report` that says what happened, what is loaded now, ")
+        append("and what to do next.")
+    },
+    systemPrompt = { _, _ -> "" },
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -822,14 +813,14 @@ suspend fun diffusionGateMessage(
     val entry = controller.entries().firstOrNull { it.name == name } ?: return null
     if (entry.name in controller.mountedNames()) return null
     // 目录工具本身不可见时，让它去调一个是做不到的
-    if (DIFFUSION_MODE_TOOL_NAME !in visible) return null
+    if (TOOL_CATALOG_TOOL_NAME !in visible) return null
     return buildString {
         append("Blocked before execution: this call did not run.\n")
         append("`$name` is registered but not loaded, so it is not in your tool list yet.\n\n")
         append("Currently visible: ")
         append(visible.joinToString(", ") { "`$it`" })
         append("\n\nLoad it: ")
-        append("`$DIFFUSION_MODE_TOOL_NAME({\"names\": [\"$name\"]})`\n")
+        append("`$TOOL_CATALOG_TOOL_NAME({\"names\": [\"$name\"]})`\n")
         append("Then call it directly from the next step, not through the catalogue.")
         if (entry.line.isNotBlank()) {
             append("\n\nWhat it does: ")

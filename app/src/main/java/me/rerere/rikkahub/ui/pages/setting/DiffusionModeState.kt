@@ -9,6 +9,7 @@ import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogEntry
 import me.rerere.rikkahub.data.ai.tools.applying
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogGroup
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.SkillExposure
@@ -35,6 +36,12 @@ class DiffusionModeState(
     fun setSearchFallback(value: DiffusionSearchFallback) {
         scope.launch {
             store.update { it.copy(diffusionSearchFallback = value) }
+        }
+    }
+
+    fun setGuideStyle(value: DiffusionGuideStyle) {
+        scope.launch {
+            store.update { it.copy(diffusionGuideStyle = value) }
         }
     }
 

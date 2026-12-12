@@ -4,6 +4,7 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
+import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionGuideStyleOf
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionSearchFallbackOf
 import me.rerere.rikkahub.data.ai.tools.diffusion.serialName
 import me.rerere.rikkahub.utils.JsonInstant
@@ -203,6 +204,14 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         json(DIFFUSION_CATALOG_SUMMARIES, Settings::diffusionCatalogSummaries) {
             copy(diffusionCatalogSummaries = it)
         },
+        // 引导强度。认不出的值退回默认档，加档位时旧版本不会崩。
+        SettingsField(
+            DIFFUSION_GUIDE_STYLE,
+            Settings::diffusionGuideStyle,
+            { copy(diffusionGuideStyle = it) },
+            encode = { it.serialName() },
+            decode = { diffusionGuideStyleOf(it) },
+        ),
         json(ENABLED_FILE_WHITELIST_PRESETS, Settings::enabledFileWhitelistPresets) {
             copy(enabledFileWhitelistPresets = it)
         },
