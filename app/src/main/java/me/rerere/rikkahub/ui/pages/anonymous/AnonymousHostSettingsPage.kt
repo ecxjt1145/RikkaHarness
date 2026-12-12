@@ -62,6 +62,10 @@ import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.anonymous.AnonymousHostConfig
 import me.rerere.rikkahub.data.anonymous.AnonymousModelPreset
 import me.rerere.rikkahub.data.anonymous.AnonymousPromptPreset
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.FilterChip
 import me.rerere.rikkahub.data.anonymous.AnonymousToolPreset
 import me.rerere.rikkahub.data.anonymous.anonymousHostConfigFor
 import me.rerere.rikkahub.data.anonymous.capabilitySummary
@@ -433,12 +437,10 @@ private fun DefaultLocalToolsCard(
     onUpdate: ((AnonymousHostConfig) -> AnonymousHostConfig) -> Unit,
 ) {
     SectionTitle("本地工具")
-    CardGroup {
-        localToolItems(
-            selected = config.defaultLocalTools,
-            onChange = { tools -> onUpdate { it.copy(defaultLocalTools = tools) } },
-        )
-    }
+    LocalToolChips(
+        selected = config.defaultLocalTools,
+        onChange = { tools -> onUpdate { it.copy(defaultLocalTools = tools) } },
+    )
 }
 
 @Composable
@@ -448,36 +450,23 @@ private fun DefaultMcpCard(
     onUpdate: ((AnonymousHostConfig) -> AnonymousHostConfig) -> Unit,
 ) {
     SectionTitle("MCP 服务器")
-    if (mcpServers.isEmpty()) {
-        EmptyHint("尚未配置 MCP 服务器")
-    } else {
-        CardGroup {
-            mcpServers.forEach { server ->
-                switchItem(
-                    checked = server.id in config.defaultMcpServers,
-                    onCheckedChange = { checked ->
-                        onUpdate { current ->
-                            current.copy(
-                                defaultMcpServers = if (checked) {
-                                    current.defaultMcpServers + server.id
-                                } else {
-                                    current.defaultMcpServers - server.id
-                                }
-                            )
-                        }
-                    },
-                    headlineContent = { Text(server.displayName()) },
-                    supportingContent = {
-                        Text(
-                            text = server.transportLabel(),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
+    CompactChipGrid(
+        titles = mcpServers.map { it.id.toString() to it.displayName() },
+        selected = config.defaultMcpServers.mapTo(HashSet()) { it.toString() },
+        emptyHint = "尚未配置 MCP 服务器",
+        onToggle = { key, checked ->
+            val id = mcpServers.first { it.id.toString() == key }.id
+            onUpdate { current ->
+                current.copy(
+                    defaultMcpServers = if (checked) {
+                        current.defaultMcpServers + id
+                    } else {
+                        current.defaultMcpServers - id
+                    }
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -487,36 +476,19 @@ private fun DefaultSkillsCard(
     onUpdate: ((AnonymousHostConfig) -> AnonymousHostConfig) -> Unit,
 ) {
     SectionTitle("Skills")
-    if (skills.isEmpty()) {
-        EmptyHint("没有可用的 Skill")
-    } else {
-        CardGroup {
-            skills.forEach { skill ->
-                switchItem(
-                    checked = skill.name in config.defaultSkills,
-                    onCheckedChange = { checked ->
-                        onUpdate { current ->
-                            current.copy(
-                                defaultSkills = if (checked) {
-                                    current.defaultSkills + skill.name
-                                } else {
-                                    current.defaultSkills - skill.name
-                                }
-                            )
-                        }
-                    },
-                    headlineContent = { Text(skill.name) },
-                    supportingContent = {
-                        Text(
-                            text = skill.description,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
+    CompactChipGrid(
+        titles = skills.map { it.name to it.name },
+        selected = config.defaultSkills,
+        emptyHint = "没有可用的 Skill",
+        onToggle = { name, checked ->
+            onUpdate { current ->
+                current.copy(
+                    defaultSkills = if (checked) current.defaultSkills + name
+                    else current.defaultSkills - name
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -757,32 +729,63 @@ private fun EmptyHint(text: String) {
     )
 }
 
-private fun CardGroupScope.localToolItems(
+/**
+ * 紧凑多选网格。
+ *
+ * 原来每个工具是一整张卡片（图标+标题+被截断的描述+开关），11 个本地工具要滚三屏，
+ * 而且描述被 maxLines=1 截成「读取当前日期、星期、时…」，既占地方又没读全。
+ * 改成 FilterChip 网格后同样 11 个占三到四行，一屏能看全。
+ *
+ * 描述没有丢：工具管理页里每个条目都有完整说明，这里只需要「开还是关」。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactChipGrid(
+    titles: List<Pair<String, String>>,
+    selected: Set<String>,
+    emptyHint: String,
+    onToggle: (String, Boolean) -> Unit,
+) {
+    if (titles.isEmpty()) {
+        Text(
+            text = emptyHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        titles.forEach { (key, title) ->
+            val checked = key in selected
+            FilterChip(
+                selected = checked,
+                onClick = { onToggle(key, !checked) },
+                label = { Text(title, style = MaterialTheme.typography.labelLarge) },
+            )
+        }
+    }
+}
+
+/** 本地工具：key 用枚举的 toString，和 [LOCAL_TOOL_OPTIONS] 里的顺序一致。 */
+@Composable
+private fun LocalToolChips(
     selected: List<LocalToolOption>,
     onChange: (List<LocalToolOption>) -> Unit,
 ) {
-    LOCAL_TOOL_OPTIONS.forEach { option ->
-        switchItem(
-            checked = option in selected,
-            onCheckedChange = { checked ->
-                onChange(
-                    if (checked) {
-                        if (option in selected) selected else selected + option
-                    } else {
-                        selected - option
-                    }
-                )
-            },
-            headlineContent = { Text(localToolLabel(option)) },
-            supportingContent = {
-                Text(
-                    text = localToolDescription(option),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-        )
-    }
+    val selectedKeys = selected.mapTo(HashSet()) { it.toString() }
+    CompactChipGrid(
+        titles = LOCAL_TOOL_OPTIONS.map { it.toString() to localToolLabel(it) },
+        selected = selectedKeys,
+        emptyHint = "没有可选的本地工具",
+        onToggle = { key, checked ->
+            val option = LOCAL_TOOL_OPTIONS.first { it.toString() == key }
+            onChange(if (checked) selected + option else selected - option)
+        },
+    )
 }
 
 private val LOCAL_TOOL_OPTIONS = listOf(
@@ -1008,41 +1011,26 @@ private fun ToolPresetDialog(
                     Switch(checked = enabled, onCheckedChange = { enabled = it })
                 }
                 Text("本地工具", style = MaterialTheme.typography.titleSmall)
-                CardGroup {
-                    localToolItems(selected = localTools, onChange = { localTools = it })
-                }
+                LocalToolChips(selected = localTools, onChange = { localTools = it })
                 Text("MCP 服务器", style = MaterialTheme.typography.titleSmall)
-                if (settings.mcpServers.isEmpty()) {
-                    Text("未配置 MCP 服务器", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    CardGroup {
-                        settings.mcpServers.forEach { server ->
-                            switchItem(
-                                checked = server.id in mcpServers,
-                                onCheckedChange = { checked ->
-                                    mcpServers = if (checked) mcpServers + server.id else mcpServers - server.id
-                                },
-                                headlineContent = { Text(server.displayName()) },
-                            )
-                        }
-                    }
-                }
+                CompactChipGrid(
+                    titles = settings.mcpServers.map { it.id.toString() to it.displayName() },
+                    selected = mcpServers.mapTo(HashSet()) { it.toString() },
+                    emptyHint = "未配置 MCP 服务器",
+                    onToggle = { key, checked ->
+                        val id = settings.mcpServers.first { it.id.toString() == key }.id
+                        mcpServers = if (checked) mcpServers + id else mcpServers - id
+                    },
+                )
                 Text("Skills", style = MaterialTheme.typography.titleSmall)
-                if (skills.isEmpty()) {
-                    Text("没有可用 Skill", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    CardGroup {
-                        skills.forEach { skill ->
-                            switchItem(
-                                checked = skill.name in selectedSkills,
-                                onCheckedChange = { checked ->
-                                    selectedSkills = if (checked) selectedSkills + skill.name else selectedSkills - skill.name
-                                },
-                                headlineContent = { Text(skill.name) },
-                            )
-                        }
-                    }
-                }
+                CompactChipGrid(
+                    titles = skills.map { it.name to it.name },
+                    selected = selectedSkills,
+                    emptyHint = "没有可用 Skill",
+                    onToggle = { name, checked ->
+                        selectedSkills = if (checked) selectedSkills + name else selectedSkills - name
+                    },
+                )
             }
         },
         confirmButton = {
