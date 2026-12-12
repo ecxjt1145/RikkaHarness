@@ -8,255 +8,111 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogEntry
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogGroup
-import me.rerere.rikkahub.data.ai.tools.buildToolCatalog
-import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.SkillExposure
-import me.rerere.rikkahub.data.model.mcpToolExposureKey
-import me.rerere.rikkahub.data.model.withLocalToolExposure
-import me.rerere.rikkahub.data.model.withMcpServerExposure
-import me.rerere.rikkahub.data.model.withSkillExposure
-import me.rerere.rikkahub.data.skills.SkillManager
-import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.theme.CustomColors
-import org.koin.compose.koinInject
-import kotlinx.coroutines.launch
+import kotlin.uuid.Uuid
 
 /**
- * 工具管理页。
+ * 工具目录区。
  *
- * 三处原本各自维护一份工具列表（助手工具页、子代理工具预设、扩散目录）合成一页。
- * 结构是「组 → （MCP 才有）服务器 → 条目」三层，但渲染时压平成一条 LazyColumn，
- * 靠缩进表达层级：Compose 里同方向嵌套滚动容器会互相抢测量，树只能拍平。
+ * 这一块原来是一个独立页面，带着自己的 Scaffold 和顶栏；现在作为扩散模式页里的
+ * 一个分区存在，所以只往调用方的 [LazyListScope] 里塞条目——同方向嵌套滚动容器
+ * 在 Compose 里会互相抢测量，分区不能自带 LazyColumn。
  *
- * 每个条目点一下展开一张 Material You 小卡片选三态。没有把三个按钮直接铺在行里，
- * 是因为行宽放不下三个中文按钮还不挤，而且大部分时候用户只是扫一眼当前状态。
+ * 没有任何「当前助手」的概念：工具配置对全部助手生效。原来按助手区分的选择器
+ * 被去掉了，因为实际使用里它只是让人反复确认「我改的到底是哪一个」。
  */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ToolCatalogPage() {
-    val settingsStore: SettingsStore = koinInject()
-    val skillManager: SkillManager = koinInject()
-    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val scope = rememberCoroutineScope()
+fun LazyListScope.toolCatalogItems(
+    entries: List<ToolCatalogEntry>,
+    state: ToolCatalogState,
+    onSetExposure: (ToolCatalogEntry, McpExposure) -> Unit,
+    onResetInheritance: (ToolCatalogEntry) -> Unit,
+    onSetServerExposure: (String, McpExposure) -> Unit,
+) {
+    val rows = buildCatalogRows(entries, state.query, state.expandedServers)
 
-    // 展开状态、搜索词、当前助手收在 ToolCatalogState 里，见同目录 ToolCatalogState.kt
-    val pageState = rememberToolCatalogState(settings.assistants.firstOrNull()?.id)
-    val query = pageState.query
-    val assistantId = pageState.assistantId
-    val expandedServers = pageState.expandedServers
-    val expandedEntries = pageState.expandedEntries
-
-    val assistant = settings.assistants.firstOrNull { it.id == assistantId }
-        ?: settings.assistants.firstOrNull()
-    val skills = remember { skillManager.listSkills() }
-    val entries = remember(settings, assistant, skills) {
-        if (assistant == null) emptyList()
-        else buildToolCatalog(settings, assistant, skills)
+    item(key = "catalog-search") {
+        OutlinedTextField(
+            value = state.query,
+            onValueChange = { state.query = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("按名称或说明搜索") },
+            leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+        )
     }
 
-    fun setExposure(entry: ToolCatalogEntry, exposure: McpExposure) {
-        val target = assistant ?: return
-        scope.launch {
-            settingsStore.update { current ->
-                current.copy(
-                    assistants = current.assistants.map { candidate ->
-                        if (candidate.id != target.id) candidate else candidate.applying(entry, exposure)
-                    }
-                )
-            }
-        }
-    }
-
-    fun resetInheritance(entry: ToolCatalogEntry) {
-        val target = assistant ?: return
-        val serverId = entry.serverId ?: return
-        val toolName = entry.toolName ?: return
-        scope.launch {
-            settingsStore.update { current ->
-                current.copy(
-                    assistants = current.assistants.map { candidate ->
-                        if (candidate.id != target.id) candidate
-                        else candidate.copy(
-                            mcpToolExposure = candidate.mcpToolExposure -
-                                mcpToolExposureKey(serverId, toolName)
-                        )
-                    }
-                )
-            }
-        }
-    }
-
-    fun setServerExposure(subgroup: String, exposure: McpExposure) {
-        val target = assistant ?: return
-        val serverId = settings.mcpServers
-            .firstOrNull { it.commonOptions.name.ifBlank { it.id.toString() } == subgroup }
-            ?.id ?: return
-        scope.launch {
-            settingsStore.update { current ->
-                current.copy(
-                    assistants = current.assistants.map { candidate ->
-                        if (candidate.id != target.id) candidate
-                        else candidate.withMcpServerExposure(serverId, exposure)
-                    }
-                )
-            }
-        }
-    }
-
-    val rows = remember(entries, query, expandedServers) {
-        buildCatalogRows(entries, query, expandedServers)
-    }
-
-    Scaffold(
-        topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("工具管理") },
-                navigationIcon = { BackButton() },
-                scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors,
+    items(rows, key = { it.key }) { row ->
+        when (row) {
+            is CatalogRow.GroupHeader -> GroupHeaderRow(row)
+            is CatalogRow.ServerHeader -> ServerHeaderRow(
+                row = row,
+                onToggle = { state.toggleServer(row.name) },
+                onSetServer = { onSetServerExposure(row.name, it) },
             )
-        },
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = CustomColors.topBarColors.containerColor,
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            item(key = "search") {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { pageState.query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("按名称或说明搜索") },
-                    leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                )
-            }
 
-            if (settings.assistants.size > 1 && query.isBlank()) {
-                item(key = "assistant") {
-                    Column(Modifier.padding(top = 4.dp)) {
-                        Text(
-                            text = "正在编辑：${assistant?.name?.ifBlank { "未命名助手" } ?: "—"}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            settings.assistants.forEach { item ->
-                                val selected = item.id == assistant?.id
-                                Surface(
-                                    onClick = { pageState.selectAssistant(item.id) },
-                                    shape = RoundedCornerShape(50),
-                                    color = if (selected) MaterialTheme.colorScheme.secondary
-                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    contentColor = if (selected) MaterialTheme.colorScheme.onSecondary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                ) {
-                                    Text(
-                                        text = item.name.ifBlank { "未命名" },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            items(rows, key = { it.key }) { row ->
-                when (row) {
-                    is CatalogRow.GroupHeader -> GroupHeader(row)
-                    is CatalogRow.ServerHeader -> ServerHeaderRow(
-                        row = row,
-                        onToggle = { pageState.toggleServer(row.name) },
-                        onSetServer = { setServerExposure(row.name, it) },
-                    )
-
-                    is CatalogRow.Entry -> {
-                        val expanded = row.entry.id in expandedEntries
-                        EntryCard(
-                            entry = row.entry,
-                            depth = row.depth,
-                            expanded = expanded,
-                            onToggle = { pageState.toggleEntry(row.entry.id) },
-                            onPick = { setExposure(row.entry, it) },
-                            onReset = { resetInheritance(row.entry) },
-                        )
-                    }
-                }
-            }
-
-            if (rows.isEmpty()) {
-                item(key = "empty") {
-                    Text(
-                        text = "没有匹配的条目。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
-            }
-
-            item(key = "footer") {
-                Text(
-                    text = "暴露 = 直接给模型；隐藏 = 只在扩散目录里可查；禁用 = 完全不可用。" +
-                        "MCP 工具默认跟随服务器，单独改过之后会一直以单独设置为准。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 12.dp, bottom = 24.dp),
+            is CatalogRow.Entry -> {
+                val expanded = row.entry.id in state.expandedEntries
+                EntryCard(
+                    entry = row.entry,
+                    depth = row.depth,
+                    expanded = expanded,
+                    onToggle = { state.toggleEntry(row.entry.id) },
+                    onPick = { onSetExposure(row.entry, it) },
+                    onReset = { onResetInheritance(row.entry) },
                 )
             }
         }
+    }
+
+    if (rows.isEmpty()) {
+        item(key = "catalog-empty") {
+            Text(
+                text = "没有匹配的条目。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+    }
+
+    item(key = "catalog-footer") {
+        Text(
+            text = "暴露 = 直接给模型；隐藏 = 只在扩散目录里可查；禁用 = 完全不可用。" +
+                "MCP 工具默认跟随服务器，单独改过之后会一直以单独设置为准。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+        )
     }
 }
 
@@ -335,7 +191,7 @@ private fun buildCatalogRows(
 }
 
 @Composable
-private fun GroupHeader(row: CatalogRow.GroupHeader) {
+private fun GroupHeaderRow(row: CatalogRow.GroupHeader) {
     val label = when (row.group) {
         ToolCatalogGroup.MCP -> "MCP"
         ToolCatalogGroup.LOCAL -> "助手工具"
@@ -413,10 +269,7 @@ private fun ServerHeaderRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(6.dp))
-                    ExposurePills(
-                        current = row.serverExposure,
-                        onPick = onSetServer,
-                    )
+                    ExposurePills(current = row.serverExposure, onPick = onSetServer)
                     if (row.serverExposure == McpExposure.DISABLED) {
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -577,29 +430,3 @@ private fun McpExposure.label(): String = when (this) {
     McpExposure.HIDDEN -> "隐藏"
     McpExposure.DISABLED -> "禁用"
 }
-
-/** 把一个条目的三态写进目标助手。 */
-private fun Assistant.applying(entry: ToolCatalogEntry, exposure: McpExposure): Assistant =
-    when (entry.group) {
-        ToolCatalogGroup.MCP -> {
-            val serverId = entry.serverId
-            val toolName = entry.toolName
-            if (serverId == null || toolName == null) {
-                this
-            } else {
-                copy(mcpToolExposure = mcpToolExposure + (mcpToolExposureKey(serverId, toolName) to exposure))
-            }
-        }
-
-        ToolCatalogGroup.LOCAL -> entry.localOption?.let { withLocalToolExposure(it, exposure) } ?: this
-        ToolCatalogGroup.SKILL -> entry.skillName?.let {
-            withSkillExposure(
-                it,
-                when (exposure) {
-                    McpExposure.EXPOSED -> SkillExposure.EXPOSED
-                    McpExposure.HIDDEN -> SkillExposure.HIDDEN
-                    McpExposure.DISABLED -> SkillExposure.DISABLED
-                },
-            )
-        } ?: this
-    }

@@ -5,6 +5,8 @@ import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.SkillExposure
+import me.rerere.rikkahub.data.model.withLocalToolExposure
+import me.rerere.rikkahub.data.model.withSkillExposure
 import me.rerere.rikkahub.data.model.localToolExposure
 import me.rerere.rikkahub.data.model.mcpToolExposureKey
 import me.rerere.rikkahub.data.model.mcpToolExposureOf
@@ -89,6 +91,38 @@ fun LocalToolOption.catalogDescription(): String =
     LOCAL_TOOL_INFO_BY_OPTION[this]?.description.orEmpty()
 
 /** [SkillExposure] 和 [McpExposure] 取值一一对应，界面只需要一套三态。 */
+/** 把三态写进这个助手。工具管理页对每个助手都调一次。 */
+fun Assistant.applying(entry: ToolCatalogEntry, exposure: McpExposure): Assistant =
+    when (entry.group) {
+        ToolCatalogGroup.MCP -> {
+            val serverId = entry.serverId
+            val toolName = entry.toolName
+            if (serverId == null || toolName == null) {
+                this
+            } else {
+                copy(
+                    mcpToolExposure = mcpToolExposure +
+                        (mcpToolExposureKey(serverId, toolName) to exposure)
+                )
+            }
+        }
+
+        ToolCatalogGroup.LOCAL ->
+            entry.localOption?.let { withLocalToolExposure(it, exposure) } ?: this
+
+        ToolCatalogGroup.SKILL ->
+            entry.skillName?.let {
+                withSkillExposure(
+                    it,
+                    when (exposure) {
+                        McpExposure.EXPOSED -> SkillExposure.EXPOSED
+                        McpExposure.HIDDEN -> SkillExposure.HIDDEN
+                        McpExposure.DISABLED -> SkillExposure.DISABLED
+                    },
+                )
+            } ?: this
+    }
+
 private fun SkillExposure.asMcpExposure(): McpExposure = when (this) {
     SkillExposure.DISABLED -> McpExposure.DISABLED
     SkillExposure.HIDDEN -> McpExposure.HIDDEN

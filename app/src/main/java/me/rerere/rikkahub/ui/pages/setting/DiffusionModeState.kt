@@ -5,16 +5,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
+import me.rerere.rikkahub.data.ai.tools.ToolCatalogEntry
+import me.rerere.rikkahub.data.ai.tools.applying
+import me.rerere.rikkahub.data.ai.tools.ToolCatalogGroup
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.SkillExposure
+import me.rerere.rikkahub.data.model.mcpToolExposureKey
+import me.rerere.rikkahub.data.model.withLocalToolExposure
+import me.rerere.rikkahub.data.model.withMcpServerExposure
+import me.rerere.rikkahub.data.model.withSkillExposure
 import org.koin.compose.koinInject
+import kotlin.uuid.Uuid
 
 /**
- * 扩散模式设置页的写入端。
+ * 扩散模式页的写入端。
  *
- * 页面本身只需要读 [me.rerere.rikkahub.data.datastore.SettingsStore.settingsFlow]，
- * 写动作集中在这里，不再让每个 `onClick` 里伸一个 `scope.launch { store.update { ... } }`。
- * 这样这个类可以脱离 Composable 被调用和测试。
+ * 页面本身只读 `SettingsStore.settingsFlow`，所有写动作集中在这里。
+ *
+ * **工具三态对全部助手生效。** 数据模型里三套字段都挂在 `Assistant` 上，但页面上不再
+ * 提供按助手切换：这个页面回答的是「这台设备上给模型用哪些工具」，不是「某个助手用哪些」。
+ * 因此一次修改会写进所有助手，避免出现「我改了但其实只改了一个」。
  */
 class DiffusionModeState(
     private val store: SettingsStore,
@@ -23,6 +35,39 @@ class DiffusionModeState(
     fun setSearchFallback(value: DiffusionSearchFallback) {
         scope.launch {
             store.update { it.copy(diffusionSearchFallback = value) }
+        }
+    }
+
+    fun setToolExposure(entry: ToolCatalogEntry, exposure: McpExposure) {
+        scope.launch {
+            store.update { current ->
+                current.copy(assistants = current.assistants.map { it.applying(entry, exposure) })
+            }
+        }
+    }
+
+    fun resetToolInheritance(entry: ToolCatalogEntry) {
+        val serverId = entry.serverId ?: return
+        val toolName = entry.toolName ?: return
+        val key = mcpToolExposureKey(serverId, toolName)
+        scope.launch {
+            store.update { current ->
+                current.copy(
+                    assistants = current.assistants.map { assistant ->
+                        assistant.copy(mcpToolExposure = assistant.mcpToolExposure - key)
+                    }
+                )
+            }
+        }
+    }
+
+    fun setServerExposure(serverId: Uuid, exposure: McpExposure) {
+        scope.launch {
+            store.update { current ->
+                current.copy(
+                    assistants = current.assistants.map { it.withMcpServerExposure(serverId, exposure) }
+                )
+            }
         }
     }
 }
