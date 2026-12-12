@@ -199,6 +199,10 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
             encode = { it.serialName() },
             decode = { diffusionSearchFallbackOf(it) },
         ),
+        // 用户写的一行摘要。存 map，没写过的条目不在里面。
+        json(DIFFUSION_CATALOG_SUMMARIES, Settings::diffusionCatalogSummaries) {
+            copy(diffusionCatalogSummaries = it)
+        },
         json(ENABLED_FILE_WHITELIST_PRESETS, Settings::enabledFileWhitelistPresets) {
             copy(enabledFileWhitelistPresets = it)
         },

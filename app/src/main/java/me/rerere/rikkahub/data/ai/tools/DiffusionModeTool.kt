@@ -36,11 +36,18 @@ private const val SUMMARY_CHARS = 160
 /** 扩散目录中的一个隐藏条目。工具本身在挂载后由正常工具列表提供。 */
 data class DiffusionEntry(
     val name: String,
+    /** 摘要 key，见 [catalogEntryId]；和工具目录页共用同一套 id。 */
+    val id: String,
     val description: String,
+    /** 用户写的一行摘要。catalog 的全部内容就是它；空则回退到 [description]。 */
+    val summary: String = "",
     val kind: String,
     val server: String? = null,
     val ref: DiffusionEntryRef = DiffusionEntryRef(kind = kind, key = name, displayName = name),
-)
+) {
+    /** 模型看到的那一行。 */
+    val line: String get() = summary.ifBlank { description }
+}
 
 /**
  * 扩散模式只负责暴露/收回隐藏工具，不执行任何被隐藏的工具。
@@ -322,6 +329,9 @@ private fun strongHaystack(entry: DiffusionEntry): String = buildString {
 private fun haystack(entry: DiffusionEntry): String = buildString {
     append(strongHaystack(entry))
     append(' ')
+    // 用户写的摘要也算检索语料：他照着摘要的词去搜，必须搜得到
+    append(entry.summary)
+    append(' ')
     append(entry.description)
 }.lowercase()
 
@@ -414,7 +424,7 @@ private fun searchEntries(
                                 put("name", entry.name)
                                 put("kind", entry.kind)
                                 entry.server?.let { put("server", it) }
-                                put("description", entry.description)
+                                put("description", entry.line)
                                 put("mounted", entry.name in mounted)
                             })
                         }
@@ -509,7 +519,7 @@ private fun searchEntries(
                         outcome.entries.forEach { entry ->
                             add(buildJsonObject {
                                 put("name", entry.name)
-                                put("description", entry.description)
+                                put("description", entry.line)
                                 put("mounted", entry.name in mounted)
                             })
                         }
@@ -525,7 +535,7 @@ private fun entryLine(entry: DiffusionEntry, mounted: Set<String>): String = bui
     append("\n- `")
     append(entry.name)
     append("` — ")
-    append(entry.description.take(SUMMARY_CHARS).ifBlank { "(no description)" })
+    append(entry.line.take(SUMMARY_CHARS).ifBlank { "(no summary)" })
     append(" [")
     append(categoryOf(entry))
     if (entry.name in mounted) append(", loaded")
@@ -821,9 +831,9 @@ suspend fun diffusionGateMessage(
         append("\n\nLoad it: ")
         append("`$DIFFUSION_MODE_TOOL_NAME({\"names\": [\"$name\"]})`\n")
         append("Then call it directly from the next step, not through the catalogue.")
-        if (entry.description.isNotBlank()) {
+        if (entry.line.isNotBlank()) {
             append("\n\nWhat it does: ")
-            append(entry.description.take(SUMMARY_CHARS))
+            append(entry.line.take(SUMMARY_CHARS))
         }
         val alternatives = controller.entries()
             .filter { it.name != name && it.kind == entry.kind && it.name !in controller.mountedNames() }

@@ -61,6 +61,18 @@ class DiffusionModeState(
         }
     }
 
+    /** 写一行摘要；传空串等于删掉，回退到工具自带的描述。 */
+    fun setCatalogSummary(entryId: String, text: String) {
+        val trimmed = text.trim()
+        scope.launch {
+            store.update { current ->
+                val next = current.diffusionCatalogSummaries.toMutableMap()
+                if (trimmed.isEmpty()) next.remove(entryId) else next[entryId] = trimmed
+                current.copy(diffusionCatalogSummaries = next)
+            }
+        }
+    }
+
     fun setServerExposure(serverId: Uuid, exposure: McpExposure) {
         scope.launch {
             store.update { current ->

@@ -80,3 +80,22 @@ internal fun presetIdleSummary(preset: me.rerere.rikkahub.data.ai.tools.diffusio
         else -> "无自动卸载"
     }
 }
+
+/**
+ * 预设的一行摘要，扩散页和附件面板共用。
+ *
+ * 只列「有几个触发器」，不解释规则内容——完整规则要点进编辑器才看得到，
+ * 这里回答的是「这套预设大概管多严」。
+ */
+internal fun presetSummary(
+    preset: me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset,
+): String {
+    val scope = when (val value = preset.scope) {
+        me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionScope.All -> "全部扩散条目"
+        is me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionScope.Selected ->
+            "指定 ${value.entries.size} 个条目"
+    }
+    val shared = preset.sharedRules.effectiveTriggers().size
+    val tool = preset.toolRules.sumOf { it.effectiveTriggers().size }
+    return "$scope · 共享触发 $shared · 单工具触发 $tool"
+}

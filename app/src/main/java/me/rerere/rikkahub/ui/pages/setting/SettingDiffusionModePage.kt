@@ -9,14 +9,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -28,45 +25,43 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.buildToolCatalog
-import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
-import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionScope
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
-import me.rerere.rikkahub.data.ai.tools.diffusion.effectiveTriggers
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.tools.catalogSummaryItems
+import me.rerere.rikkahub.ui.components.tools.rememberCatalogSummaryState
+import me.rerere.rikkahub.ui.components.tools.toolCatalogItems
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
-import me.rerere.rikkahub.ui.components.tools.toolCatalogItems
 import me.rerere.rikkahub.ui.components.ui.OptionPickerCard
 import me.rerere.rikkahub.ui.components.ui.PickerOption
-import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.compose.koinInject
 
 private enum class DiffusionTab(val title: String) {
     TOOLS("工具"),
-    CATALOG("Catalog"),
+    CATALOG("目录"),
 }
 
 /**
  * 扩散模式页。
  *
- * 原来这里是「生命周期预设」的管理页，工具的三态散在助手详情和子代理设置里。
- * 现在两个面合成一个：
+ * 两个 Tab 对应两件事：
  *
- * - 工具：MCP / 助手工具 / 技能三类，逐条设暴露、隐藏或禁用
- * - Catalog：检索查不到时的回退档位，以及生命周期预设的入口
+ * - **工具**：哪些工具直接给模型（暴露）、只在目录里可查（隐藏）、完全不可用（禁用）。
+ *   这里是「选择」。
+ * - **目录**：给每个工具写一行摘要。模型检索时看到的就是这一行。这里是「措辞」。
  *
- * 没有「当前助手」的概念——工具配置对全部助手生效，见 [DiffusionModeState]。
+ * catalog 不是「设置项集合」——它是工具的轻量摘要层。所以这一页只放摘要编辑，
+ * 检索回退档位和生命周期预设放到工具 Tab 底部，它们是工具行为的一部分。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,7 +76,6 @@ fun SettingDiffusionModePage() {
     var entrancePlayed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entrancePlayed = true }
 
-    // 写动作集中在 state 里，页面只负责渲染；见 DiffusionModeState.kt
     val pageState = rememberDiffusionModeState()
     val catalogState = rememberToolCatalogState()
 
@@ -91,11 +85,7 @@ fun SettingDiffusionModePage() {
         if (assistant == null) emptyList()
         else buildToolCatalog(settings, assistant, skills)
     }
-    val serverIdByName = remember(settings.mcpServers) {
-        settings.mcpServers.associate {
-            it.commonOptions.name.ifBlank { it.id.toString() } to it.id
-        }
-    }
+    val summaryState = rememberCatalogSummaryState(entries)
     val presets = settings.diffusionLifecyclePresets
 
     Scaffold(
@@ -129,7 +119,6 @@ fun SettingDiffusionModePage() {
 
             when (tab) {
                 DiffusionTab.TOOLS -> {
-                    // 和工具预设对话框共用同一个渲染实现，见 ToolCatalogList.kt
                     toolCatalogItems(
                         entries = entries,
                         query = catalogState.query,
@@ -140,83 +129,31 @@ fun SettingDiffusionModePage() {
                         onToggleEntry = catalogState::toggleEntry,
                         exposureOf = { it.exposure },
                         onSetExposure = pageState::setToolExposure,
-                        footer = "暴露 = 直接给模型；隐藏 = 只在扩散目录里可查；禁用 = 完全不可用。",
+                        footer = null,
                     )
-                }
 
-                DiffusionTab.CATALOG -> {
+                    // 检索行为：查不到之后给什么。属于「工具」，不属于「目录」。
                     item(key = "fallback-hint") {
                         Text(
-                            text = "目录检索查不到时的回退方式。三档只影响「查不到」之后给什么，查得到的时候行为一致。",
+                            text = "检索查不到时的回退方式。三档只影响「查不到」之后给什么，查得到的时候行为一致。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 8.dp),
                         )
                     }
 
                     item(key = "fallback-picker") {
-                        AnimatedVisibility(
-                            visible = rememberEntrance(entrancePlayed, 0),
-                            enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
-                                slideInVertically(
-                                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                                    initialOffsetY = { it / 6 },
-                                ),
-                            modifier = Modifier.animateItem(),
-                        ) {
-                            OptionPickerCard(
-                                options = DiffusionSearchFallback.entries.map { value ->
-                                    PickerOption(value, value.label(), value.detail())
-                                },
-                                selected = settings.diffusionSearchFallback,
-                                onSelect = pageState::setSearchFallback,
-                            )
-                        }
-                    }
-
-                    item(key = "preset-hint") {
-                        Text(
-                            text = "生命周期预设可复用于多个会话；只有会话里选中的预设才会生效。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        OptionPickerCard(
+                            options = DiffusionSearchFallback.entries.map { value ->
+                                PickerOption(value, value.label(), value.detail())
+                            },
+                            selected = settings.diffusionSearchFallback,
+                            onSelect = pageState::setSearchFallback,
                         )
                     }
 
-                    if (presets.isEmpty()) {
-                        item(key = "preset-empty") {
-                            Surface(
-                                shape = cardGroupItemShape(0, 1),
-                                color = CustomColors.listItemColors.containerColor,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                ListItem(
-                                    colors = CustomColors.listItemColors,
-                                    headlineContent = { Text("还没有扩散生命周期预设") },
-                                    supportingContent = { Text("点击下方新建一套可复用的规则") },
-                                )
-                            }
-                        }
-                    } else {
-                        itemsIndexed(
-                            items = presets,
-                            key = { _, preset -> "preset-${preset.id}" },
-                        ) { index, preset ->
-                            DiffusionPresetRow(
-                                preset = preset,
-                                index = index,
-                                count = presets.size,
-                                onClick = {
-                                    navController.navigate(
-                                        Screen.DiffusionPresetEditor(preset.id.toString())
-                                    )
-                                },
-                            )
-                        }
-                    }
-
-                    item(key = "preset-new") {
-                        CardGroup(modifier = Modifier.padding(top = 8.dp, bottom = 24.dp)) {
+                    item(key = "preset-entry") {
+                        CardGroup(modifier = Modifier.padding(top = 16.dp, bottom = 24.dp)) {
                             item(
                                 onClick = {
                                     navController.navigate(Screen.DiffusionPresetEditor("new"))
@@ -228,77 +165,38 @@ fun SettingDiffusionModePage() {
                                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                                     )
                                 },
-                                headlineContent = { Text("新建扩散预设") },
-                                supportingContent = { Text("创建一套可复用的生命周期规则") },
+                                headlineContent = {
+                                    Text(if (presets.isEmpty()) "新建生命周期预设" else "新建生命周期预设")
+                                },
+                                supportingContent = {
+                                    Text(
+                                        if (presets.isEmpty()) {
+                                            "还没有预设。预设决定挂载的工具什么时候被收回"
+                                        } else {
+                                            "已有 ${presets.size} 个预设；预设决定挂载的工具什么时候被收回"
+                                        }
+                                    )
+                                },
                             )
                         }
                     }
                 }
+
+                DiffusionTab.CATALOG -> {
+                    catalogSummaryItems(
+                        entries = entries,
+                        state = summaryState,
+                        onCommit = { entry, text ->
+                            pageState.setCatalogSummary(entry.id, text)
+                            summaryState.commit(entry.id)
+                        },
+                        footer = "写了摘要的条目，检索时用你写的那一行；没写的回退到工具描述的前 60 字。" +
+                            "摘要也会参与检索，所以里面出现的词都搜得到。",
+                    )
+                }
             }
         }
     }
-}
-
-@Composable
-private fun DiffusionPresetRow(
-    preset: DiffusionLifecyclePreset,
-    index: Int,
-    count: Int,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = cardGroupItemShape(index, count),
-        color = CustomColors.listItemColors.containerColor,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        ListItem(
-            colors = CustomColors.listItemColors,
-            headlineContent = {
-                Text(
-                    text = preset.name.ifBlank { "未命名预设" },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            supportingContent = {
-                Text(
-                    text = presetSummary(preset),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-        )
-    }
-}
-
-/** 一行摘要，扩散页和附件面板共用。 */
-internal fun presetSummary(preset: DiffusionLifecyclePreset): String {
-    val scope = when (val value = preset.scope) {
-        DiffusionScope.All -> "全部扩散条目"
-        is DiffusionScope.Selected -> "指定 ${value.entries.size} 个条目"
-    }
-    val shared = preset.sharedRules.effectiveTriggers().size
-    val tool = preset.toolRules.sumOf { it.effectiveTriggers().size }
-    return "$scope · 共享触发 $shared · 单工具触发 $tool"
-}
-
-/**
- * 入场错峰：曲线统一走 [MaterialTheme.motionScheme]，逐条延迟保留。
- * 与 DiffusionPresetEditorPage / SettingSessionPoolPage 里的同名实现一致。
- */
-@Composable
-private fun rememberEntrance(visible: Boolean, delayMillis: Int): Boolean {
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(visible) {
-        if (visible) {
-            kotlinx.coroutines.delay(delayMillis.toLong())
-            shown = true
-        } else {
-            shown = false
-        }
-    }
-    return shown
 }
 
 private fun DiffusionSearchFallback.label(): String = when (this) {

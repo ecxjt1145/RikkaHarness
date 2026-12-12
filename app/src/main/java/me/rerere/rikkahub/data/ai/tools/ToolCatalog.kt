@@ -15,6 +15,18 @@ import me.rerere.rikkahub.data.skills.SkillMetadata
 import kotlin.uuid.Uuid
 
 /**
+ * 条目 id 的生成规则。**这是摘要 key 的唯一契约**，工具目录、扩散目录、设置存储三处共用。
+ *
+ * - MCP：`mcp:<serverId>:<toolName>`（工具原始名，不是加了前缀的暴露名）
+ * - 本地：`local:<SerialName>`，见 [localToolKey]
+ * - 技能：`skill:<name>`
+ */
+fun catalogEntryId(kind: String, key: String): String = "$kind:$key"
+
+/** 本地工具的 key。[LocalToolOption] 是 sealed class，没有 SerialName 访问器，只能按类名。 */
+fun localToolKey(option: LocalToolOption): String = option.javaClass.simpleName
+
+/**
  * 工具管理页的三大类。
  *
  * 这三类在数据模型里是三套完全不同的字段（本地工具用两个 List、MCP 用服务器集合加一张
@@ -38,7 +50,10 @@ data class ToolCatalogEntry(
     /** 稳定标识，同时用作 UI 的 key：MCP 是 "serverId/toolName"，其余是原名。 */
     val id: String,
     val title: String,
+    /** 工具自带的描述，只读，作为写摘要时的参考。 */
     val description: String,
+    /** 用户写的一行摘要；空表示还没写，检索时回退到 [description]。 */
+    val summary: String = "",
     val exposure: McpExposure,
     /** MCP 才有：不覆盖时跟随的服务器级状态。 */
     val inherited: McpExposure? = null,
@@ -146,12 +161,14 @@ fun buildToolCatalog(
         server.commonOptions.tools.forEach { tool ->
             val key = mcpToolExposureKey(server.id, tool.name)
             val override = assistant.mcpToolExposure[key]
+            val entryId = catalogEntryId("mcp", key)
             add(
                 ToolCatalogEntry(
                     group = ToolCatalogGroup.MCP,
-                    id = key,
+                    id = entryId,
                     title = tool.name,
                     description = tool.description.orEmpty(),
+                    summary = settings.diffusionCatalogSummaries[entryId].orEmpty(),
                     exposure = assistant.mcpToolExposureOf(server.id, tool.name, tool.exposure),
                     inherited = tool.exposure,
                     overridden = override != null,
@@ -164,12 +181,14 @@ fun buildToolCatalog(
     }
 
     LOCAL_TOOL_INFOS.forEach { info ->
+        val entryId = catalogEntryId("local", localToolKey(info.option))
         add(
             ToolCatalogEntry(
                 group = ToolCatalogGroup.LOCAL,
-                id = info.option.toString(),
+                id = entryId,
                 title = info.title,
                 description = info.description,
+                summary = settings.diffusionCatalogSummaries[entryId].orEmpty(),
                 exposure = assistant.localToolExposure(info.option),
                 localOption = info.option,
             )
@@ -177,12 +196,14 @@ fun buildToolCatalog(
     }
 
     skills.forEach { skill ->
+        val entryId = catalogEntryId("skill", skill.name)
         add(
             ToolCatalogEntry(
                 group = ToolCatalogGroup.SKILL,
-                id = skill.name,
+                id = entryId,
                 title = skill.name,
                 description = skill.description,
+                summary = settings.diffusionCatalogSummaries[entryId].orEmpty(),
                 exposure = assistant.skillExposure(skill.name).asMcpExposure(),
                 skillName = skill.name,
             )

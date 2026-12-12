@@ -183,6 +183,13 @@ data class Settings(
     val diffusionLifecyclePresets: List<DiffusionLifecyclePreset> = emptyList(),
     /** 目录检索查不到时的回退档位；默认引导档，兜底档需用户显式开启 */
     val diffusionSearchFallback: DiffusionSearchFallback = DiffusionSearchFallback.GUIDED,
+    /**
+     * 用户自己写的一行摘要，key 见 [me.rerere.rikkahub.data.ai.tools.catalogEntryId]。
+     *
+     * 这是 catalog 的全部内容——模型在检索结果里看到的就是这一行。没写的条目回退到
+     * 工具自带的描述（会被截到一句）。写短、写准，比对着长描述做摘要更有效。
+     */
+    val diffusionCatalogSummaries: Map<String, String> = emptyMap(),
     val sponsorAlertDismissedAt: Int = 0,
 ) {
     companion object {

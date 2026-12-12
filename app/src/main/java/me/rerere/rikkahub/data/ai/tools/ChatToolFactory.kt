@@ -30,6 +30,7 @@ import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.mcpToolExposureKey
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
@@ -138,32 +139,53 @@ class ChatToolFactory(
         val hiddenSkills = skillManager.listSkills()
             .filter { it.name in assistant.hiddenSkills - assistant.enabledSkills }
         return buildList {
+            val summaries = settings.diffusionCatalogSummaries
             hiddenMcpTools.forEach { binding ->
+                // 摘要 key 与工具目录页同源，用户在那一页写的一行就是模型看到的这一行
+                val entryId = catalogEntryId(
+                    "mcp",
+                    mcpToolExposureKey(binding.serverId, binding.tool.name),
+                )
                 add(
                     DiffusionEntry(
                         name = binding.exposedName,
+                        id = entryId,
                         description = binding.tool.description.orEmpty(),
+                        summary = summaries[entryId].orEmpty(),
                         kind = "mcp",
                         server = binding.serverName,
                         ref = binding.tool.stableRef(binding.serverId, binding.exposedName),
                     )
                 )
             }
-            hiddenLocalTools.values.forEach { tool ->
-                add(
-                    DiffusionEntry(
-                        name = tool.name,
-                        description = tool.description,
-                        kind = "local",
-                        ref = DiffusionEntryRef("local", tool.name, tool.name),
-                    )
-                )
-            }
+            assistant.hiddenLocalTools
+                .filter { it != LocalToolOption.DiffusionMode }
+                .forEach { option ->
+                    val key = localToolKey(option)
+                    val entryId = catalogEntryId("local", key)
+                    hiddenLocalTools.values
+                        .filter { it.name == key || it.name == option.toString() }
+                        .forEach { tool ->
+                            add(
+                                DiffusionEntry(
+                                    name = tool.name,
+                                    id = entryId,
+                                    description = tool.description,
+                                    summary = summaries[entryId].orEmpty(),
+                                    kind = "local",
+                                    ref = DiffusionEntryRef("local", tool.name, tool.name),
+                                )
+                            )
+                        }
+                }
             hiddenSkills.forEach { skill ->
+                val entryId = catalogEntryId("skill", skill.name)
                 add(
                     DiffusionEntry(
                         name = "skill:${skill.name}",
+                        id = entryId,
                         description = skill.description,
+                        summary = summaries[entryId].orEmpty(),
                         kind = "skill",
                         ref = DiffusionEntryRef("skill", skill.name, "skill:${skill.name}"),
                     )

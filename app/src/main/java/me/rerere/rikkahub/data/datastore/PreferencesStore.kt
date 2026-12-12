@@ -185,6 +185,7 @@ class SettingsStore internal constructor(
         val ANONYMOUS_HOST_CONFIGS = stringPreferencesKey("anonymous_host_configs")
         val DIFFUSION_LIFECYCLE_PRESETS = stringPreferencesKey("diffusion_lifecycle_presets")
         val DIFFUSION_SEARCH_FALLBACK = stringPreferencesKey("diffusion_search_fallback")
+        val DIFFUSION_CATALOG_SUMMARIES = stringPreferencesKey("diffusion_catalog_summaries")
         val ENABLED_FILE_WHITELIST_PRESETS = stringPreferencesKey("enabled_file_whitelist_presets")
 
         // 备份提醒
