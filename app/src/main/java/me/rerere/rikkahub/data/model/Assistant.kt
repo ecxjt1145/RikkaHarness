@@ -57,6 +57,14 @@ data class Assistant(
     val lorebookIds: Set<Uuid> = emptySet(), // 关联的 Lorebook ID
     val enabledSkills: Set<String> = emptySet(), // 对 AI 常规暴露的 skill 名称
     val hiddenSkills: Set<String> = emptySet(), // 仅扩散模式可查询的 skill 名称
+    /**
+     * use_skill 工具的三态。
+     *
+     * 面向 AI 的技能入口只有 use_skill 这一个工具，所以它的开关在工具级（工具管理里），
+     * 每个技能只是这个工具可用列表里的一个开关。三态和 MCP 工具一致：
+     * 关闭不注册；扩散时作为目录里的 `use_skill` 条目按需挂载；开放时直接进工具列表。
+     */
+    val skillToolExposure: McpExposure = McpExposure.EXPOSED,
     val enableTimeReminder: Boolean = false, // 时间间隔提醒注入
     val timeReminderIntervalMinutes: Int = 60, // 时间提醒间隔（分钟，至少 1 分钟）
     val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt

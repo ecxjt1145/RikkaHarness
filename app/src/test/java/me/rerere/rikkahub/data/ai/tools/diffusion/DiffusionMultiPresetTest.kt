@@ -171,6 +171,7 @@ class DiffusionMultiPresetTest {
 
     private fun entry(name: String): DiffusionEntry = DiffusionEntry(
         name = name,
+        id = "local:$name",
         description = "",
         kind = "local",
         ref = DiffusionEntryRef("local", name, name),

@@ -47,6 +47,77 @@ internal fun buildDiffusionRefCatalog(
     }
 }.distinctBy { it.kind to it.key }
 
+/**
+ * 条目选择页（[DiffusionEntryPickerPage]）的一个可折叠分组。
+ *
+ * 顶层一行一个分组：每个 MCP 服务器单独一组（用服务器名当标题），然后是本地工具和
+ * skills。展开后才是 [refs] 里的具体工具。
+ */
+data class DiffusionRefGroup(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val kind: String,
+    val refs: List<DiffusionEntryRef>,
+)
+
+/**
+ * 按「MCP 服务器 / 本地工具 / skills」分组。
+ *
+ * 顺序：settings.mcpServers 里的服务器顺序（没有工具的服务器跳过），然后是本地工具，
+ * 最后是 skills。refs 的 kind/key 与 [buildDiffusionRefCatalog] 完全一致，选择结果仍然
+ * 是同一套 [DiffusionEntryRef]。
+ */
+internal fun buildDiffusionRefGroups(
+    settings: Settings,
+    skills: List<SkillMetadata>,
+): List<DiffusionRefGroup> = buildList {
+    settings.mcpServers.forEach { server ->
+        val serverName = server.commonOptions.name.ifBlank { server.id.toString() }
+        val refs = server.commonOptions.tools
+            .map { tool ->
+                DiffusionEntryRef(
+                    kind = "mcp",
+                    key = "${server.id}/${tool.name}",
+                    displayName = "mcp__${serverName}__${tool.name}",
+                )
+            }
+            .distinctBy { it.kind to it.key }
+        if (refs.isNotEmpty()) {
+            add(
+                DiffusionRefGroup(
+                    id = "mcp:${server.id}",
+                    title = serverName,
+                    subtitle = "MCP 服务器",
+                    kind = "mcp",
+                    refs = refs,
+                )
+            )
+        }
+    }
+    add(
+        DiffusionRefGroup(
+            id = "local",
+            title = "本地工具",
+            subtitle = "内置工具",
+            kind = "local",
+            refs = LOCAL_DIFFUSION_REFS,
+        )
+    )
+    if (skills.isNotEmpty()) {
+        add(
+            DiffusionRefGroup(
+                id = "skill",
+                title = "skills",
+                subtitle = "技能",
+                kind = "skill",
+                refs = skills.map { DiffusionEntryRef("skill", it.name, "skill:${it.name}") }
+                    .distinctBy { it.kind to it.key },
+            )
+        )
+    }
+}
+
 private val LOCAL_DIFFUSION_REFS = listOf(
     DiffusionEntryRef("local", "eval_javascript", "eval_javascript"),
     DiffusionEntryRef("local", "get_time_info", "get_time_info"),

@@ -187,10 +187,8 @@ class SettingsStore internal constructor(
         val DIFFUSION_SEARCH_FALLBACK = stringPreferencesKey("diffusion_search_fallback")
         val DIFFUSION_CATALOG_SUMMARIES = stringPreferencesKey("diffusion_catalog_summaries")
         val DIFFUSION_GUIDE_STYLE = stringPreferencesKey("diffusion_guide_style")
-        val DIFFUSION_CATALOG_CONTENT = stringPreferencesKey("diffusion_catalog_content")
         val DIFFUSION_CATALOG_PLACEMENT = stringPreferencesKey("diffusion_catalog_placement")
-        val DIFFUSION_CATALOG_SCOPE = stringPreferencesKey("diffusion_catalog_scope")
-        val DIFFUSION_CATALOG_TOP_N = intPreferencesKey("diffusion_catalog_top_n")
+        val DIFFUSION_TOOL_CATEGORIES = stringPreferencesKey("diffusion_tool_categories")
         val ENABLED_FILE_WHITELIST_PRESETS = stringPreferencesKey("enabled_file_whitelist_presets")
 
         // 备份提醒

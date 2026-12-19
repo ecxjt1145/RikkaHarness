@@ -19,12 +19,11 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeEvent
 import me.rerere.rikkahub.data.ai.tools.diffusion.buildRecentChangesSection
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
-import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogContent
 import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogPlacement
-import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogScope
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
 import me.rerere.rikkahub.data.ai.tools.diffusion.buildCatalogBlock
-import me.rerere.rikkahub.data.ai.tools.diffusion.buildCatalogEnum
+import me.rerere.rikkahub.data.ai.tools.diffusion.CategoryMembers
+import me.rerere.rikkahub.data.ai.tools.diffusion.categoryMemberText
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionCategoryCount
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionGuideText
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
@@ -32,6 +31,8 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchOutcome
 import me.rerere.rikkahub.data.ai.tools.diffusion.planSearch
 import me.rerere.rikkahub.data.ai.tools.diffusion.serialName
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionUnmountReportLine
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionToolCategory
+import me.rerere.rikkahub.data.ai.tools.diffusion.findByName
 
 const val DIFFUSION_MODE_TOOL_NAME = "diffusion_mode"
 
@@ -89,17 +90,24 @@ interface DiffusionToolController {
     /** 目录引导的详细程度，来自设置页。 */
     fun guideStyle(): DiffusionGuideStyle = DiffusionGuideStyle.STANDARD
 
-    /** 未挂载目录要不要写进描述。 */
-    fun catalogContent(): CatalogContent = CatalogContent.OFF
+    /** 目录写到哪：会话开头 / 扩散模式 / 系统提示词。 */
+    fun catalogPlacement(): CatalogPlacement = CatalogPlacement.SYSTEM_PROMPT
 
-    /** 写进 description 还是 parameters 的 enum。 */
-    fun catalogPlacement(): CatalogPlacement = CatalogPlacement.DESCRIPTION
+    /**
+     * 直接开放（不走扩散）的条目 ref：常规工具列表里就能看到的 MCP 工具、本地工具、技能。
+     *
+     * 自定义分类只要有一个成员在扩散目录（[entries]）或这里，这个分类对这个助手就还有
+     * 意义，才会写进给模型看的目录文字；一个都不在的分类不出现。
+     */
+    fun exposedRefs(): List<DiffusionEntryRef> = emptyList()
 
-    /** 注入覆盖多少条目。 */
-    fun catalogScope(): CatalogScope = CatalogScope.ALL
-
-    /** TOP_N 档位每类取几条。 */
-    fun catalogTopN(): Int = 5
+    /**
+     * 用户自定义的工具分类（大分类）。默认没有。
+     *
+     * catalog 结果里会带上每个启用分类的名字和它的 catalog 文字；search / mount /
+     * unmount 的 `category` 参数也能按分类名走。
+     */
+    fun toolCategories(): List<DiffusionToolCategory> = emptyList()
 }
 
 /**
@@ -112,31 +120,29 @@ interface DiffusionToolController {
 fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
     name = DIFFUSION_MODE_TOOL_NAME,
     description = buildString {
-        append(diffusionGuideText(controller.guideStyle(), diffusionCategoryCount(controller.entries())))
-        // 未挂载目录：只有选了 description / both 才写进来
-        if (controller.catalogPlacement() != CatalogPlacement.SCHEMA_ENUM) {
-            val block = buildCatalogBlock(
-                allEntries = controller.entries(),
-                content = controller.catalogContent(),
-                scope = controller.catalogScope(),
-                topN = controller.catalogTopN(),
-                categoryOf = ::categoryOf,
-            )
+        val guide = diffusionGuideText(controller.guideStyle(), diffusionCategoryCount(controller.entries()))
+        if (guide.isNotBlank()) {
+            append(guide)
+            append("\n\nLoading an entry only makes it available as a normal tool from the next step; ")
+            append("it does not call it.")
+        }
+        // 写入位置「扩散模式」：目录文字写进工具描述（工具定义的一部分）
+        if (controller.catalogPlacement() == CatalogPlacement.DIFFUSION_MODE) {
+            val block = buildDiffusionCatalogBlock(controller)
             if (block.isNotBlank()) {
-                append("\n\n")
+                if (isNotEmpty()) append("\n\n")
                 append(block)
             }
         }
-        append("\n\n")
-        append("Nothing here executes a hidden tool: loading one only makes it appear in your ")
-        append("tool list from the next step, with its own schema. ")
-        append("Every action takes optional arguments and is inferred when `action` is omitted: ")
-        append("names present - load those entries; query or category present - search the catalogue; ")
-        append("neither - show the category outline. ")
-        append("Every result carries a `report` that says what happened, what is loaded now, ")
-        append("and what to do next.")
     },
-    systemPrompt = { _, _ -> "" },
+    // 写入位置「系统提示词」：由 ChatRequestFactory 追加在助手提示词和记忆之后；其余位置这里返回空
+    systemPrompt = { _, _ ->
+        if (controller.catalogPlacement() == CatalogPlacement.SYSTEM_PROMPT) {
+            buildDiffusionCatalogBlock(controller)
+        } else {
+            ""
+        }
+    },
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -151,65 +157,47 @@ fun createDiffusionModeTool(controller: DiffusionToolController): Tool = Tool(
                     })
                     put(
                         "description",
-                        "Optional. catalog shows the category outline without entry names; " +
-                            "search finds entries by words; mount loads entries by exact name; " +
-                            "unmount unloads them; reset unloads everything. " +
-                            "Omit it and the action is inferred from the other arguments.",
+                        "What to do. catalog: category outline without entry names. " +
+                            "search: find entries by `query` or `category`. " +
+                            "mount / unmount: load or unload entries by `names` or a whole `category`. " +
+                            "reset: unload everything. Optional — when omitted: `names` → mount, " +
+                            "`query` or `category` → search, nothing → catalog.",
                     )
                 })
                 put("names", buildJsonObject {
-                    put("type", "string")
+                    put("type", "array")
+                    put("items", buildJsonObject { put("type", "string") })
                     put(
                         "description",
-                        "Entry name, or an array of names, for mount/unmount. " +
-                            "Accepts \"*\" for everything and \"prefix*\" for a group. Case-sensitive.",
+                        "Exact entry names to load or unload. Case-sensitive. " +
+                            "\"*\" matches every entry, \"prefix*\" matches a prefix group.",
                     )
                 })
                 put("query", buildJsonObject {
                     put("type", "string")
                     put(
                         "description",
-                        "Words to look for in names, descriptions, servers and kinds. " +
-                            "All words must match. Chinese and English synonyms are handled.",
+                        "Words to look for in entry names, summaries and descriptions. " +
+                            "All words must match; Chinese and English synonyms are expanded.",
                     )
                 })
                 put("category", buildJsonObject {
                     put("type", "string")
                     put(
                         "description",
-                        "Restrict to one category: a server name, or local / skills / mcp.",
+                        "A category: a server name, local, skills, mcp, or a custom category name. " +
+                            "With search: lists entries in it. " +
+                            "With mount / unmount: loads or unloads the whole category.",
                     )
                 })
                 put("offset", buildJsonObject {
                     put("type", "integer")
-                    put("description", "Skip this many results, default 0.")
+                    put("description", "Search results to skip. Default 0.")
                 })
                 put("limit", buildJsonObject {
                     put("type", "integer")
-                    put("description", "Maximum results, default $DEFAULT_LIST_RESULTS, max $MAX_LIST_RESULTS.")
+                    put("description", "Maximum search results. Default $DEFAULT_LIST_RESULTS, max $MAX_LIST_RESULTS.")
                 })
-                // 目录写进 schema 时把名字放进这个参数的 enum。
-                // 参数名不能叫 catalog：action 已经有 catalog 这个值了。
-                if (controller.catalogPlacement() != CatalogPlacement.DESCRIPTION) {
-                    val names = buildCatalogEnum(
-                        allEntries = controller.entries(),
-                        scope = controller.catalogScope(),
-                        topN = controller.catalogTopN(),
-                        categoryOf = ::categoryOf,
-                    )
-                    if (names.isNotEmpty()) {
-                        put("entries", buildJsonObject {
-                            put("type", "string")
-                            put("enum", buildJsonArray { names.forEach { add(it) } })
-                            put(
-                                "description",
-                                "Optional. Exact name of an entry to load or unload. " +
-                                    "The enum lists what is registered but not loaded right now; " +
-                                    "\"*\" and \"prefix*\" also work.",
-                            )
-                        })
-                    }
-                }
             },
         )
     },
@@ -263,24 +251,71 @@ private fun categoryOf(entry: DiffusionEntry): String = when (entry.kind) {
     else -> entry.kind
 }
 
+/**
+ * 未挂载目录的文本块：描述型写入位置（对话开头 / 系统提示词）用。
+ *
+ * 三个写入位置共用同一份文本（都走 [buildCatalogBlock]）。
+ */
+fun buildDiffusionCatalogBlock(controller: DiffusionToolController): String = buildCatalogBlock(
+    allEntries = controller.entries(),
+    categoryOf = ::categoryOf,
+    categories = controller.toolCategories(),
+    exposedRefs = controller.exposedRefs(),
+)
+
 // ---------------------------------------------------------------- catalog
 
 private fun catalogEntries(controller: DiffusionToolController): List<UIMessagePart> {
     val entries = controller.entries()
     val mounted = controller.mountedNames()
+    val exposedRefs = controller.exposedRefs()
     val groups = entries
         .groupBy { categoryOf(it) }
         .toSortedMap()
+    // 用户自定义分类（大分类）：成员按 ref 与当前扩散目录 / 直接开放的工具求交集。
+    // 一个成员都不在（既不在扩散目录、也没直接开放）的分类不列——只剩名字和 catalog
+    // 文字会让模型以为那些工具现在还能挂。
+    val customViews = controller.toolCategories()
+        .filter { it.enabled && it.name.isNotBlank() }
+        .mapNotNull { category ->
+            val hidden = entries.filter { category.contains(it) }
+            val exposed = exposedRefs.count { category.contains(it) }
+            if (hidden.isEmpty() && exposed == 0) null else Triple(category, hidden, exposed)
+        }
 
     val report = buildString {
         if (entries.isEmpty()) {
             append("The catalogue is empty: every tool is either in your tool list or switched off. ")
             append("Nothing needs loading.")
-            return@buildString
+            if (customViews.isEmpty()) return@buildString
+        } else {
+            append("Catalogue: ${entries.size} entries in ${groups.size} ")
+            append(if (groups.size == 1) "category" else "categories")
+            append(", ${mounted.size} loaded.")
         }
-        append("Catalogue: ${entries.size} entries in ${groups.size} ")
-        append(if (groups.size == 1) "category" else "categories")
-        append(", ${mounted.size} loaded.")
+        if (customViews.isNotEmpty()) {
+            append("\n\nCustom categories (load a whole one with ")
+            append("`{\"action\": \"mount\", \"category\": \"<name>\"}`):")
+            customViews.forEach { (category, hidden, exposed) ->
+                val loaded = hidden.count { it.name in mounted }
+                append("\n- ")
+                append(category.name)
+                append(": ")
+                append(categoryMemberText(CategoryMembers(hidden.size, exposed)))
+                if (loaded > 0) {
+                    append(", ")
+                    append(loaded)
+                    append(" loaded")
+                }
+                // 分类自己的 catalog 原样给模型看——这句就是用户写给模型的大类说明
+                val catalog = category.catalog.trim()
+                if (catalog.isNotEmpty()) {
+                    append("\n  ")
+                    append(catalog.replace("\n", "\n  "))
+                }
+            }
+            if (groups.isNotEmpty()) append("\n\nCatalogue groups:")
+        }
         // 分类大纲只给数量，不给条目名；要条目名必须走 search
         groups.forEach { (category, items) ->
             val loaded = items.count { it.name in mounted }
@@ -295,9 +330,11 @@ private fun catalogEntries(controller: DiffusionToolController): List<UIMessageP
                 append(" loaded")
             }
         }
-        append("\n\nBrowse one category with ")
-        append("`{\"category\": \"<name>\"}`, or look for something specific with ")
-        append("`{\"query\": \"<words>\"}`.")
+        if (groups.isNotEmpty()) {
+            append("\n\nBrowse one category with ")
+            append("`{\"category\": \"<name>\"}`, or look for something specific with ")
+            append("`{\"query\": \"<words>\"}`.")
+        }
     }
 
     val payload = buildJsonObject {
@@ -310,6 +347,17 @@ private fun catalogEntries(controller: DiffusionToolController): List<UIMessageP
                     put("category", category)
                     put("count", items.size)
                     put("loaded", items.count { it.name in mounted })
+                })
+            }
+        })
+        put("custom_categories", buildJsonArray {
+            customViews.forEach { (category, hidden, exposed) ->
+                add(buildJsonObject {
+                    put("name", category.name)
+                    put("catalog", category.catalog)
+                    put("count", hidden.size)
+                    put("loaded", hidden.count { it.name in mounted })
+                    put("exposed", exposed)
                 })
             }
         })
@@ -410,11 +458,14 @@ private fun searchEntries(
     val limit = (params["limit"]?.jsonPrimitive?.intOrNull ?: DEFAULT_LIST_RESULTS)
         .coerceIn(1, MAX_LIST_RESULTS)
     val policy = controller.searchFallback()
+    val customCategories = controller.toolCategories()
+    // 按自定义分类搜索时，把用户写的 catalog 放在结果最前面
+    val categoryPrelude = customCategoryPrelude(customCategories, category)
 
     val outcome = planSearch(
         policy = policy,
         terms = terms,
-        pool = controller.entries().filter { matchesCategory(it, category) },
+        pool = controller.entries().filter { matchesCategory(it, category, customCategories) },
         category = category,
         haystack = ::haystack,
         strongHaystack = ::strongHaystack,
@@ -428,6 +479,10 @@ private fun searchEntries(
         is DiffusionSearchOutcome.Entries -> {
             val page = outcome.entries.drop(offset).take(limit)
             val report = buildString {
+                if (categoryPrelude.isNotEmpty()) {
+                    append(categoryPrelude)
+                    append("\n\n")
+                }
                 outcome.note?.let {
                     append(it)
                     append("\n\n")
@@ -481,6 +536,10 @@ private fun searchEntries(
 
         is DiffusionSearchOutcome.Unmatched -> {
             val report = buildString {
+                if (categoryPrelude.isNotEmpty()) {
+                    append(categoryPrelude)
+                    append("\n\n")
+                }
                 append("No entry contains ")
                 append(outcome.terms.joinToString(", ") { "`$it`" })
                 append(". Nothing was matched rather than guessed")
@@ -512,6 +571,10 @@ private fun searchEntries(
 
         is DiffusionSearchOutcome.Outline -> {
             val report = buildString {
+                if (categoryPrelude.isNotEmpty()) {
+                    append(categoryPrelude)
+                    append("\n\n")
+                }
                 append(outcome.reason)
                 append("\n\nCatalogue outline (counts only, no entry names):")
                 outcome.groups.forEach { (group, count) ->
@@ -545,6 +608,10 @@ private fun searchEntries(
 
         is DiffusionSearchOutcome.CategorySample -> {
             val report = buildString {
+                if (categoryPrelude.isNotEmpty()) {
+                    append(categoryPrelude)
+                    append("\n\n")
+                }
                 append("Nothing in `")
                 append(outcome.category)
                 append("` covers `")
@@ -587,8 +654,15 @@ private fun entryLine(entry: DiffusionEntry, mounted: Set<String>): String = bui
     append(']')
 }
 
-private fun matchesCategory(entry: DiffusionEntry, category: String?): Boolean {
+private fun matchesCategory(
+    entry: DiffusionEntry,
+    category: String?,
+    categories: List<DiffusionToolCategory> = emptyList(),
+): Boolean {
     if (category == null) return true
+    // 用户自定义分类优先：同名时把它当大分类，内置分组退到后面
+    val custom = categories.findByName(category)
+    if (custom != null) return custom.contains(entry)
     return when (category) {
         "skill", "skills" -> entry.kind == "skill"
         "local", "tool", "tools" -> entry.kind == "local"
@@ -598,6 +672,22 @@ private fun matchesCategory(entry: DiffusionEntry, category: String?): Boolean {
     }
 }
 
+/**
+ * 模型按自定义分类名搜索时，先把用户写给这个分类的 catalog 原样返回给它。
+ *
+ * 不是自定义分类（server 名、local / skills / mcp）或者没写 catalog 时返回空串，
+ * 这时报告和改之前完全一样。
+ */
+private fun customCategoryPrelude(
+    categories: List<DiffusionToolCategory>,
+    category: String?,
+): String {
+    if (category == null) return ""
+    val custom = categories.findByName(category) ?: return ""
+    val text = custom.catalog.trim()
+    return if (text.isEmpty()) "" else "Category `${custom.name}`: $text"
+}
+
 // ---------------------------------------------------------------- mount
 
 private suspend fun mountEntries(
@@ -605,16 +695,22 @@ private suspend fun mountEntries(
     params: JsonObject,
 ): List<UIMessagePart> {
     val requested = namesOf(params)
-    if (requested.isEmpty()) {
+    val categoryName = params.string("category")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.lowercase()
+    if (requested.isEmpty() && categoryName == null) {
         return textPayload(
             buildJsonObject {
                 put("ok", false)
                 put("report", "`names` is required to load entries. Pass one name or an array of names, " +
+                    "a whole category with `{\"action\": \"mount\", \"category\": \"<name>\"}`, " +
                     "or use `{\"query\": ...}` to find them first.")
             }
         )
     }
     val entries = controller.entries()
+    val categories = controller.toolCategories()
     val known = entries.mapTo(LinkedHashSet()) { it.name }
     val unknown = mutableListOf<String>()
     val resolutions = mutableListOf<String>()
@@ -631,6 +727,24 @@ private suspend fun mountEntries(
                 resolutions += "`$spec` resolved to ${matched.size} $unit"
             }
         }
+    }
+
+    // 按分类挂载：category 可以是大分类名，也可以是内置分组（server 名 / local / skills / mcp）
+    if (requested.isEmpty() && categoryName != null) {
+        val matched = entries.filter { matchesCategory(it, categoryName, categories) }
+        if (matched.isEmpty()) {
+            return textPayload(
+                buildJsonObject {
+                    put("ok", false)
+                    put("stage", "mount")
+                    put("report", "No catalogue entry belongs to category `$categoryName`. " +
+                        "Ask for `{\"action\": \"catalog\"}` to see the categories that exist.")
+                }
+            )
+        }
+        matched.forEach { targets += it.name }
+        val unit = if (matched.size == 1) "entry" else "entries"
+        resolutions += "`$categoryName` matched ${matched.size} $unit"
     }
 
     val loaded = mutableListOf<String>()
@@ -746,16 +860,41 @@ private suspend fun unmountEntries(
     controller: DiffusionToolController,
     params: JsonObject,
 ): List<UIMessagePart> {
-    val requested = namesOf(params)
-    if (requested.isEmpty()) {
+    val requestedNames = namesOf(params)
+    val categoryName = params.string("category")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.lowercase()
+    if (requestedNames.isEmpty() && categoryName == null) {
         return textPayload(
             buildJsonObject {
                 put("ok", false)
-                put("report", "`names` is required to unload entries. Pass one name or an array of names.")
+                put("report", "`names` is required to unload entries. Pass one name or an array of names, " +
+                    "or `{\"action\": \"unmount\", \"category\": \"<name>\"}` to unload a whole category.")
             }
         )
     }
-    val known = controller.entries().mapTo(LinkedHashSet()) { it.name }
+    val entries = controller.entries()
+    val known = entries.mapTo(LinkedHashSet()) { it.name }
+    // 按分类卸载：整类展开成名字列表，下面和逐个点名走同一条路
+    val requested: List<String> = if (requestedNames.isNotEmpty()) {
+        requestedNames
+    } else {
+        val matched = entries
+            .filter { matchesCategory(it, categoryName, controller.toolCategories()) }
+            .map { it.name }
+        if (matched.isEmpty()) {
+            return textPayload(
+                buildJsonObject {
+                    put("ok", false)
+                    put("stage", "unmount")
+                    put("report", "No catalogue entry belongs to category `$categoryName`. " +
+                        "Ask for `{\"action\": \"catalog\"}` to see the categories that exist.")
+                }
+            )
+        }
+        matched
+    }
     val mounted = controller.mountedNames().toMutableSet()
     val unloaded = mutableListOf<String>()
     val notMounted = mutableListOf<String>()

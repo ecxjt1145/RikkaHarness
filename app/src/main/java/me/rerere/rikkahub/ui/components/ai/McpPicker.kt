@@ -52,11 +52,8 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
@@ -415,7 +412,7 @@ fun McpPicker(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                ServerExposureSelector(
+                                ExposurePill(
                                     exposure = serverExposure,
                                     onSelect = { value ->
                                         onUpdateAssistant(assistant.withMcpServerExposure(server.id, value))
@@ -558,225 +555,12 @@ private fun ToolExposureRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            ToolExposurePill(
+            ExposurePill(
                 exposure = exposure,
+                onSelect = onSelect,
                 mounted = mounted,
                 onToggleMounted = onToggleMounted,
-                onSelect = onSelect,
             )
         }
     }
-}
-
-/** 服务器级三态：Expressive 连接式按钮组，选中项变宽并滑入图标。 */
-@Composable
-private fun ServerExposureSelector(
-    exposure: McpExposure,
-    onSelect: (McpExposure) -> Unit,
-) {
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.width(184.dp)) {
-        McpExposure.entries.forEachIndexed { index, value ->
-            SegmentedButton(
-                selected = exposure == value,
-                onClick = { onSelect(value) },
-                shape = SegmentedButtonDefaults.itemShape(index, McpExposure.entries.size),
-                colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = exposureContainerColor(value),
-                    activeContentColor = exposureContentColor(value),
-                ),
-            ) {
-                Text(
-                    text = exposureLabel(value),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-/** 工具级三态：单状态胶囊 + 下拉菜单，避免每个工具重复三个按钮。 */
-@Composable
-private fun ToolExposurePill(
-    exposure: McpExposure,
-    mounted: Boolean,
-    onToggleMounted: (Boolean) -> Unit,
-    onSelect: (McpExposure) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    // 关闭 / 扩散 / 开放 之间切换时用主题运动曲线做颜色和文字的过渡，避免硬切
-    val containerColor by animateColorAsState(
-        targetValue = exposureContainerColor(exposure),
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "toolPillContainerColor",
-    )
-    val contentColor by animateColorAsState(
-        targetValue = exposureContentColor(exposure),
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "toolPillContentColor",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = contentColor.copy(alpha = 0.16f),
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "toolPillBorderColor",
-    )
-    val labelInSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-    val labelOutSpec = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
-    val labelFadeInSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val labelFadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-
-    Box {
-        Row(
-            modifier = Modifier
-                .height(32.dp)
-                .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
-                .clip(RoundedCornerShape(16.dp))
-                .background(containerColor)
-                .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-                .clickable { expanded = true }
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .graphicsLayer {
-                        alpha = 1f
-                    }
-                    .background(contentColor),
-            )
-            AnimatedContent(
-                targetState = exposure,
-                transitionSpec = {
-                    (slideInVertically(labelInSpec) { it / 2 } + fadeIn(labelFadeInSpec)) togetherWith
-                        (slideOutVertically(labelOutSpec) { -it / 2 } + fadeOut(labelFadeOutSpec))
-                },
-                label = "toolPillLabel",
-            ) { state ->
-                Text(
-                    text = exposureLabel(state),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = contentColor,
-                    maxLines = 1,
-                )
-            }
-            RotatingChevron(
-                expanded = expanded,
-                tint = contentColor,
-                size = 14.dp,
-            )
-        }
-
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.width(232.dp),
-        ) {
-            McpExposure.entries.forEach { value ->
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(
-                                text = exposureLabel(value),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                            Text(
-                                text = stringResource(exposureDescriptionRes(value)),
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = exposureIcon(value),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    trailingIcon = {
-                        if (exposure == value) {
-                            Icon(
-                                imageVector = HugeIcons.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    },
-                    onClick = {
-                        onSelect(value)
-                        expanded = false
-                    },
-                )
-            }
-            if (exposure == McpExposure.HIDDEN) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = stringResource(
-                                if (mounted) R.string.mcp_diffusion_unmount else R.string.mcp_diffusion_mount
-                            ),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (mounted) HugeIcons.Check else HugeIcons.Layers01,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    onClick = {
-                        onToggleMounted(!mounted)
-                        expanded = false
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun exposureLabel(value: McpExposure): String = stringResource(
-    when (value) {
-        McpExposure.DISABLED -> R.string.skill_exposure_disabled
-        McpExposure.HIDDEN -> R.string.skill_exposure_hidden
-        McpExposure.EXPOSED -> R.string.skill_exposure_exposed
-    }
-)
-
-@StringRes
-private fun exposureDescriptionRes(value: McpExposure): Int = when (value) {
-    McpExposure.DISABLED -> R.string.mcp_exposure_disabled_desc
-    McpExposure.HIDDEN -> R.string.mcp_exposure_hidden_desc
-    McpExposure.EXPOSED -> R.string.mcp_exposure_exposed_desc
-}
-
-private fun exposureIcon(value: McpExposure): ImageVector = when (value) {
-    McpExposure.DISABLED -> HugeIcons.Cancel01
-    McpExposure.HIDDEN -> HugeIcons.Sparkles
-    McpExposure.EXPOSED -> HugeIcons.Eye
-}
-
-@Composable
-private fun exposureContainerColor(value: McpExposure): Color = when (value) {
-    // 全部使用 Material You 动态色板中的色调角色，避免红绿灯式语义色
-    McpExposure.DISABLED -> MaterialTheme.colorScheme.surfaceContainerHighest
-    McpExposure.HIDDEN -> MaterialTheme.colorScheme.tertiaryContainer
-    McpExposure.EXPOSED -> MaterialTheme.colorScheme.primaryContainer
-}
-
-@Composable
-private fun exposureContentColor(value: McpExposure): Color = when (value) {
-    McpExposure.DISABLED -> MaterialTheme.colorScheme.onSurfaceVariant
-    McpExposure.HIDDEN -> MaterialTheme.colorScheme.onTertiaryContainer
-    McpExposure.EXPOSED -> MaterialTheme.colorScheme.onPrimaryContainer
 }

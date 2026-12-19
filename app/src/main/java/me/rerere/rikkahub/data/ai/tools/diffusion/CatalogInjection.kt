@@ -4,175 +4,77 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.data.ai.tools.DiffusionEntry
 
-/**
- * 未挂载工具的目录要不要写进 diffusion_mode 自己的描述里。
- *
- * 写进去的好处是模型一开始就知道有什么，省掉一次「先查目录」的往返；
- * 代价是这段文本在请求前缀里，每轮都要付 token，且改摘要会让前缀变化。
- */
-@Serializable
-enum class CatalogContent {
-    /** 不注入。模型只能靠主动调用看到条目。 */
-    @SerialName("off")
-    OFF,
-
-    /** 名字 + 一句简短提示。信息全，但摘要进了前缀，改它会让缓存失效。 */
-    @SerialName("name_hint")
-    NAME_HINT,
-
-    /** 只有名字。体积小、改摘要不影响前缀。 */
-    @SerialName("name_only")
-    NAME_ONLY,
-}
-
-/** 目录写进 diffusion_mode 的哪一部分。 */
+/** 未挂载目录写到哪。 */
 @Serializable
 enum class CatalogPlacement {
-    /** 写进 description，散文形式。 */
-    @SerialName("description")
-    DESCRIPTION,
+    /** 会话开头：一条内部消息，放在第一条用户消息之前。 */
+    @SerialName("chat_start")
+    CHAT_START,
 
-    /** 写进 parameters 里 catalog 参数的 enum，结构化。 */
-    @SerialName("schema_enum")
-    SCHEMA_ENUM,
+    /** 扩散模式：写进 diffusion_mode 工具的描述（工具定义的一部分）。 */
+    @SerialName("diffusion_mode")
+    DIFFUSION_MODE,
 
-    /** 两处都写。会重复付费，一般只在调试时用。 */
-    @SerialName("both")
-    BOTH,
+    /** 系统提示词：追加在助手提示词、记忆之后。 */
+    @SerialName("system_prompt")
+    SYSTEM_PROMPT,
 }
-
-/** 注入覆盖多少条目。 */
-@Serializable
-enum class CatalogScope {
-    /** 全部未挂载条目。 */
-    @SerialName("all")
-    ALL,
-
-    /** 每个分类只取前 N 条，N 见 Settings.diffusionCatalogTopN。 */
-    @SerialName("top_n")
-    TOP_N,
-
-    /** 只写分类名和数量，不写条目名。 */
-    @SerialName("categories")
-    CATEGORIES,
-}
-
-internal fun CatalogContent.serialName(): String = when (this) {
-    CatalogContent.OFF -> "off"
-    CatalogContent.NAME_HINT -> "name_hint"
-    CatalogContent.NAME_ONLY -> "name_only"
-}
-
-internal fun catalogContentOf(value: String): CatalogContent =
-    CatalogContent.entries.firstOrNull { it.serialName().equals(value, ignoreCase = true) }
-        ?: CatalogContent.OFF
 
 internal fun CatalogPlacement.serialName(): String = when (this) {
-    CatalogPlacement.DESCRIPTION -> "description"
-    CatalogPlacement.SCHEMA_ENUM -> "schema_enum"
-    CatalogPlacement.BOTH -> "both"
+    CatalogPlacement.CHAT_START -> "chat_start"
+    CatalogPlacement.DIFFUSION_MODE -> "diffusion_mode"
+    CatalogPlacement.SYSTEM_PROMPT -> "system_prompt"
 }
-
-internal fun catalogPlacementOf(value: String): CatalogPlacement =
-    CatalogPlacement.entries.firstOrNull { it.serialName().equals(value, ignoreCase = true) }
-        ?: CatalogPlacement.DESCRIPTION
-
-internal fun CatalogScope.serialName(): String = when (this) {
-    CatalogScope.ALL -> "all"
-    CatalogScope.TOP_N -> "top_n"
-    CatalogScope.CATEGORIES -> "categories"
-}
-
-internal fun catalogScopeOf(value: String): CatalogScope =
-    CatalogScope.entries.firstOrNull { it.serialName().equals(value, ignoreCase = true) }
-        ?: CatalogScope.ALL
-
-/** 一条要被注入的条目。名字必有，提示可能为空。 */
-data class CatalogInjectedEntry(
-    val name: String,
-    val hint: String,
-    val category: String,
-)
 
 /**
- * 按范围挑出要注入的条目。
+ * 认不出的值退回默认档。
  *
- * [TOP_N] 是「每个分类取前 N 条」，按名字排序取，保证同一配置下输出稳定——
- * 顺序一变前缀就变，缓存就废。
+ * 旧存档的值映射到新档位：tool_schema / schema_enum / both → 扩散模式，
+ * description → 系统提示词。
  */
-fun selectCatalogEntries(
-    entries: List<DiffusionEntry>,
-    scope: CatalogScope,
-    topN: Int,
-    categoryOf: (DiffusionEntry) -> String,
-): List<CatalogInjectedEntry> {
-    if (scope == CatalogScope.CATEGORIES) return emptyList()
-    val grouped = entries
-        .groupBy(categoryOf)
-        .toSortedMap()
-    val picked = when (scope) {
-        CatalogScope.CATEGORIES -> emptyList()
-        CatalogScope.ALL -> grouped.values.flatten()
-        CatalogScope.TOP_N -> grouped.values.flatMap { list ->
-            list.sortedBy { it.name }.take(topN.coerceAtLeast(1))
-        }
+internal fun catalogPlacementOf(value: String): CatalogPlacement =
+    when (value.trim().lowercase()) {
+        "chat_start" -> CatalogPlacement.CHAT_START
+        "diffusion_mode", "tool_schema", "schema_enum", "both" -> CatalogPlacement.DIFFUSION_MODE
+        "system_prompt", "description" -> CatalogPlacement.SYSTEM_PROMPT
+        else -> CatalogPlacement.SYSTEM_PROMPT
     }
-    return picked.map { entry ->
-        CatalogInjectedEntry(
-            name = entry.name,
-            hint = entry.summary.ifBlank { entry.description },
-            category = categoryOf(entry),
-        )
-    }
-}
 
 /**
- * 生成写进 description 的那段。
+ * 生成未挂载目录的那段文本。
  *
+ * 三个写入位置（会话开头 / 扩散模式 / 系统提示词）共用这一份，措辞只改这一处。
  * 没有条目时返回空串——不注入就不要留一句「什么也没有」，那只是噪音。
+ * 例外：目录为空但还有「直接开放」的自定义分类时，只输出那段分类说明。
  */
 fun buildCatalogBlock(
     allEntries: List<DiffusionEntry>,
-    content: CatalogContent,
-    scope: CatalogScope,
-    topN: Int,
     categoryOf: (DiffusionEntry) -> String,
+    categories: List<DiffusionToolCategory> = emptyList(),
+    exposedRefs: List<DiffusionEntryRef> = emptyList(),
 ): String {
-    if (content == CatalogContent.OFF || allEntries.isEmpty()) return ""
+    // 自定义分类那一段：和条目名册用同一套措辞
+    val customHint = buildCustomCategoriesHint(allEntries, categories, exposedRefs)
+    if (allEntries.isEmpty()) return customHint
 
-    val groups = allEntries.groupBy(categoryOf).toSortedMap()
-    if (scope == CatalogScope.CATEGORIES) {
-        return buildString {
-            append("Available but not loaded: ")
-            append(allEntries.size)
-            append(if (allEntries.size == 1) " entry" else " entries")
-            append(" in ")
-            append(groups.size)
-            append(if (groups.size == 1) " category (" else " categories (")
-            append(groups.entries.joinToString(", ") { "${it.key}: ${it.value.size}" })
-            append("). Search with `{\"query\": \"...\"}` to see names.")
-        }
-    }
-
-    val picked = selectCatalogEntries(allEntries, scope, topN, categoryOf)
-    val truncated = picked.size < allEntries.size
     return buildString {
-        append("Available but not loaded")
-        append(if (truncated) " (showing ${picked.size} of ${allEntries.size})" else " (${allEntries.size})")
-        append(":\n")
-        picked.groupBy { it.category }.toSortedMap().forEach { (category, items) ->
+        append("Available but not loaded (${allEntries.size}):\n")
+        if (customHint.isNotBlank()) {
+            append('\n')
+            append(customHint)
+            append('\n')
+        }
+        allEntries.groupBy(categoryOf).toSortedMap().forEach { (category, items) ->
             append(category)
             append('\n')
             items.forEach { entry ->
                 append("- ")
                 append(entry.name)
-                if (content == CatalogContent.NAME_HINT) {
-                    // 只取第一行，摘要里换行会把列表结构打散
-                    val hint = entry.hint.lineSequence().firstOrNull()?.trim().orEmpty()
-                    if (hint.isNotBlank()) {
-                        append(" — ")
-                        append(hint.take(SUMMARY_CHARS))
-                    }
+                // 只取第一行，摘要里换行会把列表结构打散
+                val hint = entry.line.lineSequence().firstOrNull()?.trim().orEmpty()
+                if (hint.isNotBlank()) {
+                    append(" — ")
+                    append(hint.take(SUMMARY_CHARS))
                 }
                 append('\n')
             }
@@ -182,18 +84,73 @@ fun buildCatalogBlock(
     }.trimEnd()
 }
 
-/** schema enum 里放的名字，顺序固定，只放能被加载的。 */
-fun buildCatalogEnum(
-    allEntries: List<DiffusionEntry>,
-    scope: CatalogScope,
-    topN: Int,
-    categoryOf: (DiffusionEntry) -> String,
-): List<String> = when (scope) {
-    CatalogScope.CATEGORIES -> allEntries.map { it.name }.sorted()
-    CatalogScope.ALL -> allEntries.map { it.name }.sorted()
-    CatalogScope.TOP_N -> selectCatalogEntries(allEntries, scope, topN, categoryOf)
-        .map { it.name }
-        .sorted()
+/**
+ * 自定义分类那一段的文本：分类名 + 成员计数 + 一行 catalog 说明。
+ *
+ * 只有启用、有名字、而且**至少有一个成员还在扩散范围内**的分类才会出现——
+ * 成员要么在扩散目录 [entries] 里（可以挂载），要么直接开放 [exposedRefs]（已经在常规
+ * 工具列表里）。全部被关掉的分类一条都不出现：把它写给模型看只会误导。
+ */
+fun buildCustomCategoriesHint(
+    entries: List<DiffusionEntry>,
+    categories: List<DiffusionToolCategory>,
+    exposedRefs: List<DiffusionEntryRef> = emptyList(),
+): String {
+    val custom = categories
+        .filter { it.enabled && it.name.isNotBlank() }
+        .map { category ->
+            category to CategoryMembers(
+                hidden = entries.count { category.contains(it) },
+                exposed = exposedRefs.count { category.contains(it) },
+            )
+        }
+        .filter { (_, members) -> members.hidden > 0 || members.exposed > 0 }
+    if (custom.isEmpty()) return ""
+    return buildString {
+        append("Custom categories (load a whole one with ")
+        append("`{\"action\": \"mount\", \"category\": \"<name>\"}`):\n")
+        custom.forEach { (category, members) ->
+            append("- ")
+            append(category.name)
+            append(": ")
+            append(categoryMemberText(members))
+            val hint = category.catalog.trim()
+                .lineSequence()
+                .firstOrNull { it.isNotBlank() }
+                ?.trim()
+                .orEmpty()
+            if (hint.isNotBlank()) {
+                append(" — ")
+                append(hint.take(SUMMARY_CHARS))
+            }
+            append('\n')
+        }
+    }.trimEnd()
+}
+
+/** 一个自定义分类当前有多少成员在扩散目录（可挂载）、多少直接开放（已在工具列表里）。 */
+data class CategoryMembers(val hidden: Int, val exposed: Int)
+
+/**
+ * 分类成员计数的文案。
+ *
+ * 只有扩散目录里的成员才需要「加载」；直接开放的已经在工具列表里，单独写清楚，
+ * 免得模型以为还有那么多可以挂。
+ */
+fun categoryMemberText(members: CategoryMembers): String = buildString {
+    if (members.hidden > 0) {
+        append(members.hidden)
+        append(if (members.hidden == 1) " entry" else " entries")
+        if (members.exposed > 0) {
+            append(", ")
+            append(members.exposed)
+            append(" in your tool list")
+        }
+    } else {
+        append(members.exposed)
+        append(if (members.exposed == 1) " entry" else " entries")
+        append(" in your tool list")
+    }
 }
 
 /** 条目提示的软上限，和检索结果里显示的长度一致。 */

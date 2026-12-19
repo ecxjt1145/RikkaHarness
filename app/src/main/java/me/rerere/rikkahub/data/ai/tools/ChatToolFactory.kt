@@ -18,11 +18,10 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecycleEngine
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionMountState
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionRuntimeSnapshot
-import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogContent
 import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogPlacement
-import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogScope
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionToolCategory
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionAutoUnmount
 import me.rerere.rikkahub.data.ai.tools.diffusion.DIFFUSION_CHANGE_LOG_LIMIT
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeActor
@@ -202,6 +201,24 @@ class ChatToolFactory(
                             )
                         }
                 }
+            // use_skill 处于「扩散」态：作为目录里的一条本地工具条目，挂载后才注册
+            if (assistant.skillToolExposure == McpExposure.HIDDEN &&
+                (assistant.enabledSkills.isNotEmpty() || assistant.hiddenSkills.isNotEmpty())
+            ) {
+                val entryId = catalogEntryId("local", USE_SKILL_TOOL_NAME)
+                add(
+                    DiffusionEntry(
+                        name = USE_SKILL_TOOL_NAME,
+                        id = entryId,
+                        description = "Load and apply a skill to get specialized instructions or " +
+                            "capabilities. Call this tool when the user's request matches one " +
+                            "of the available skills.",
+                        summary = summaries[entryId].orEmpty(),
+                        kind = "local",
+                        ref = DiffusionEntryRef("local", USE_SKILL_TOOL_NAME, USE_SKILL_TOOL_NAME),
+                    )
+                )
+            }
             hiddenSkills.forEach { skill ->
                 val entryId = catalogEntryId("skill", skill.name)
                 add(
@@ -215,6 +232,38 @@ class ChatToolFactory(
                     )
                 )
             }
+        }
+    }
+
+    /**
+     * 直接开放（EXPOSED）给 AI 的条目 ref：常规工具列表里就能看到的 MCP 工具、本地工具、技能。
+     *
+     * ref 的 kind/key 规则和 [diffusionEntries] 完全一致，供自定义分类判断「这个分类对这个
+     * 助手还有没有意义」：成员只要在扩散目录（隐藏）或这里（直接开放），这个分类就算在扩散
+     * 范围内；全部关闭的分类不应该再出现在给模型看的目录文字里。
+     */
+    fun exposedRefs(
+        assistant: Assistant,
+        conversationId: Uuid,
+        isAnonymous: Boolean,
+    ): List<DiffusionEntryRef> = buildList {
+        mcpManager.getBoundTools(assistant)
+            .filter { !it.hiddenFromAi }
+            .forEach { binding -> add(binding.tool.stableRef(binding.serverId, binding.exposedName)) }
+        assistant.localTools
+            .filter { it != LocalToolOption.DiffusionMode }
+            .flatMap { option ->
+                localTools.getTools(
+                    options = listOf(option),
+                    includeDiffusion = false,
+                    conversationId = conversationId,
+                    isAnonymous = isAnonymous,
+                    includeAnonymousTools = false,
+                )
+            }
+            .forEach { tool -> add(DiffusionEntryRef("local", tool.name, tool.name)) }
+        if (assistant.skillToolExposure == McpExposure.EXPOSED) {
+            assistant.enabledSkills.forEach { name -> add(DiffusionEntryRef("skill", name, "skill:$name")) }
         }
     }
 
@@ -301,6 +350,16 @@ class ChatToolFactory(
 
         override fun entries(): List<DiffusionEntry> = entriesSnapshot
 
+        private val exposedRefsSnapshot: List<DiffusionEntryRef> by lazy {
+            this@ChatToolFactory.exposedRefs(
+                assistant = assistant,
+                conversationId = conversationId,
+                isAnonymous = isAnonymous,
+            )
+        }
+
+        override fun exposedRefs(): List<DiffusionEntryRef> = exposedRefsSnapshot
+
         override fun mountedNames(): Set<String> {
             val available = entries().mapTo(HashSet()) { it.name }
             return mounted.filterTo(LinkedHashSet()) { it in available }
@@ -374,13 +433,10 @@ class ChatToolFactory(
 
         override fun guideStyle(): DiffusionGuideStyle = settings.diffusionGuideStyle
 
-        override fun catalogContent(): CatalogContent = settings.diffusionCatalogContent
-
         override fun catalogPlacement(): CatalogPlacement = settings.diffusionCatalogPlacement
 
-        override fun catalogScope(): CatalogScope = settings.diffusionCatalogScope
-
-        override fun catalogTopN(): Int = settings.diffusionCatalogTopN
+        override fun toolCategories(): List<DiffusionToolCategory> =
+            settings.diffusionToolCategories.filter { it.enabled && it.name.isNotBlank() }
 
         /** 追加事件、按上限裁剪，并写回会话配置。 */
         private suspend fun recordChanges(events: List<DiffusionChangeEvent>) {
@@ -523,7 +579,12 @@ class ChatToolFactory(
             addAll(workspaceTools)
 
             val skillNames = assistant.enabledSkills + session.mountedSkillNames()
-            if (skillNames.isNotEmpty()) {
+            val skillToolActive = when (assistant.skillToolExposure) {
+                McpExposure.EXPOSED -> true
+                McpExposure.HIDDEN -> USE_SKILL_TOOL_NAME in mountedNames
+                McpExposure.DISABLED -> false
+            }
+            if (skillToolActive && skillNames.isNotEmpty()) {
                 addAll(
                     createSkillTools(
                         enabledSkills = skillNames,
@@ -560,7 +621,7 @@ class ChatToolFactory(
                         session.markToolInvocationFinished(ref)
                     }
                 })
-                tool.name == "use_skill" -> tool.copy(execute = { input ->
+                tool.name == USE_SKILL_TOOL_NAME -> tool.copy(execute = { input ->
                     val skillName = runCatching {
                         input.jsonObject["name"]?.jsonPrimitive?.contentOrNull
                     }.getOrNull()

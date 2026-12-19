@@ -9,11 +9,15 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogPlacement
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionScope
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSharedRules
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionToolRule
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionToolCategory
 import me.rerere.rikkahub.data.anonymous.AnonymousHostConfig
 import me.rerere.rikkahub.data.anonymous.AnonymousModelPreset
 import me.rerere.rikkahub.data.model.Assistant
@@ -194,6 +198,10 @@ private val SAMPLE = Settings(
             ),
         )
     ),
+    diffusionSearchFallback = DiffusionSearchFallback.STRICT,
+    diffusionGuideStyle = DiffusionGuideStyle.DETAILED,
+    diffusionCatalogPlacement = CatalogPlacement.DIFFUSION_MODE,
+    diffusionCatalogSummaries = mapOf("local:get_time_info" to "time"),
     diffusionLifecyclePresets = listOf(
         DiffusionLifecyclePreset(
             id = id(43),
@@ -210,6 +218,14 @@ private val SAMPLE = Settings(
                     unmountOnModelChange = true,
                 )
             ),
+        )
+    ),
+    diffusionToolCategories = listOf(
+        DiffusionToolCategory(
+            id = id(44),
+            name = "research",
+            catalog = "catalog text",
+            entries = listOf(DiffusionEntryRef("local", "get_time_info", "get_time_info")),
         )
     ),
     sponsorAlertDismissedAt = 7,
@@ -270,7 +286,12 @@ private val STORED_KEYS = setOf(
     "session_pools",
     "anonymous_host_configs",
     "anonymous_subagent_enabled",
+    "diffusion_search_fallback",
+    "diffusion_catalog_summaries",
+    "diffusion_guide_style",
+    "diffusion_catalog_placement",
     "diffusion_lifecycle_presets",
+    "diffusion_tool_categories",
     "enabled_file_whitelist_presets",
     "backup_reminder_config",
     "sponsor_alert_dismissed_at",

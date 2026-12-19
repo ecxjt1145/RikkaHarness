@@ -107,7 +107,9 @@ fun SegmentedValueRow(
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.width(valueWidth.dp),
+                    // 不写死宽度：短值（「手动」「关闭」）让胶囊贴着文字收短，
+                    // 长值最多 valueWidth；之前固定 64dp 会在短值右边留一大段空白
+                    modifier = Modifier.widthIn(max = valueWidth.dp),
                 )
                 Spacer(Modifier.width(6.dp))
                 CaretColumn()

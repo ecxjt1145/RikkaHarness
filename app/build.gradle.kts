@@ -22,8 +22,8 @@ android {
         applicationId = "com.rikka.harness"
         minSdk = 26
         targetSdk = 37
-        versionCode = 207
-        versionName = "3.3.0-beta.9"
+        versionCode = 208
+        versionName = "3.3.0-beta.10"
 
         multiDexEnabled = true
         multiDexKeepProguard = file("multidex-keep.pro")

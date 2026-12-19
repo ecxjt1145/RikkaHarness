@@ -131,6 +131,7 @@ fun DiffusionPresetEditorPage(presetId: String) {
         }
     }
     val refs = remember(settings.mcpServers, skills) { buildDiffusionRefCatalog(settings, skills) }
+    val refGroups = remember(settings.mcpServers, skills) { buildDiffusionRefGroups(settings, skills) }
     val modelOptions = remember(settings.providers) { buildDiffusionModelOptions(settings) }
 
     fun update(transform: (DiffusionLifecyclePreset) -> DiffusionLifecyclePreset) {
@@ -389,7 +390,7 @@ fun DiffusionPresetEditorPage(presetId: String) {
         ) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 DiffusionEntryPickerPage(
-                    refs = refs,
+                    groups = refGroups,
                     selected = (current.scope as? DiffusionScope.Selected)?.entries.orEmpty(),
                     onBack = { showScopePicker = false },
                     onConfirm = { entries ->
@@ -1326,7 +1327,7 @@ private fun RefSelectionCard(
     }
 }
 
-private fun String.entryKindLabel(): String = when (this) {
+internal fun String.entryKindLabel(): String = when (this) {
     "mcp" -> "MCP 工具"
     "local" -> "本地工具"
     "skill" -> "Skill"
@@ -1365,115 +1366,4 @@ private fun defaultTrigger(kind: TriggerKind): DiffusionTrigger = when (kind) {
     TriggerKind.TURN -> TurnCountTrigger(8, TurnBasis.USER_TURNS)
     TriggerKind.MODEL_CHANGE -> ModelChangeTrigger()
     TriggerKind.TOOL_MOUNTED -> ToolMountedTrigger(emptyList())
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DiffusionEntryPickerPage(
-    refs: List<DiffusionEntryRef>,
-    selected: List<DiffusionEntryRef>,
-    onBack: () -> Unit,
-    onConfirm: (List<DiffusionEntryRef>) -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
-    var selectedRefs by remember(selected) { mutableStateOf(selected.toSet()) }
-    BackHandler(onBack = onBack)
-    val groups = listOf(
-        "mcp" to "MCP 工具",
-        "local" to "本地工具",
-        "skill" to "Skills",
-    )
-    Scaffold(
-        topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("选择作用范围") },
-                navigationIcon = { BackButton() },
-                actions = {
-                    TextButton(onClick = { onConfirm(selectedRefs.toList()) }) { Text("确定") }
-                },
-            )
-        },
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-        ) {
-            item {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("搜索") },
-                    singleLine = true,
-                )
-            }
-            val filtered = refs.filter {
-                query.isBlank() ||
-                    it.displayName.contains(query, true) ||
-                    it.key.contains(query, true)
-            }
-            groups.forEach { (kind, label) ->
-                val group = filtered.filter { it.kind == kind }
-                if (group.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-                        )
-                    }
-                    item {
-                        CardGroup(modifier = Modifier.animateItem()) {
-                            group.forEach { ref ->
-                                val checked = selectedRefs.any { it.matches(ref) }
-                                item(
-                                    onClick = {
-                                        selectedRefs = if (checked) {
-                                            selectedRefs.filterNot { it.matches(ref) }.toSet()
-                                        } else {
-                                            selectedRefs + ref
-                                        }
-                                    },
-                                    leadingContent = {
-                                        Checkbox(checked = checked, onCheckedChange = null)
-                                    },
-                                    headlineContent = {
-                                        Text(
-                                            text = ref.displayName.ifBlank { ref.key },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                    supportingContent = { Text(ref.kind.entryKindLabel()) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            val extra = selectedRefs.filterNot { selectedRef -> refs.any { it.matches(selectedRef) } }
-            if (extra.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "不可用条目（仍会保留）",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-                    )
-                }
-                item {
-                    CardGroup(modifier = Modifier.animateItem()) {
-                        extra.forEach { ref ->
-                            item(
-                                leadingContent = { Checkbox(checked = true, onCheckedChange = null) },
-                                headlineContent = { Text(ref.displayName.ifBlank { ref.key }) },
-                                supportingContent = { Text("不可用", color = MaterialTheme.colorScheme.error) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
 }

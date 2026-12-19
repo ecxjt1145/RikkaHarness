@@ -44,7 +44,7 @@ import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 /**
  * 工具目录的唯一渲染实现。
  *
- * 扩散模式页和工具预设编辑对话框都渲染这个，不再各写一套。区别只有两点，
+ * 工具预设编辑对话框（ToolPresetEditor）用这个渲染三态选择。区别只有两点，
  * 都由参数表达：[exposureOf] 决定某一条当前是什么状态，[onSetExposure] 决定改到哪去。
  *
  * 之所以是 [LazyListScope] 扩展而不是自带滚动的 Composable：

@@ -14,6 +14,9 @@ import me.rerere.rikkahub.data.skills.SkillPaths
 // 与 Agent Skills 规范的 description 上限一致
 private const val MAX_SKILL_DESCRIPTION_LENGTH = 1024
 
+/** use_skill 的工具名；扩散目录里的条目名也用它。 */
+const val USE_SKILL_TOOL_NAME = "use_skill"
+
 fun createSkillTools(
     enabledSkills: Set<String>,
     allSkills: List<SkillMetadata>,
@@ -23,7 +26,7 @@ fun createSkillTools(
 
     return listOf(
         Tool(
-            name = "use_skill",
+            name = USE_SKILL_TOOL_NAME,
             description = """
                 Load and apply a skill to get specialized instructions or capabilities.
                 Call this tool when the user's request matches one of the available skills.

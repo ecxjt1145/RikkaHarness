@@ -11,42 +11,51 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.uuid.Uuid
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Link01
 import me.rerere.hugeicons.stroke.Package
+import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
-import me.rerere.rikkahub.data.model.SkillExposure
 
 @Composable
 fun ModeInjectionsContent(
@@ -105,83 +114,71 @@ fun LorebooksContent(
 fun SkillsContent(
     skills: List<SkillMetadata>,
     enabledSkills: Set<String>,
-    hiddenSkills: Set<String>,
-    onExposureChange: (String, SkillExposure) -> Unit,
+    onToggle: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     colors: ListItemColors = ListItemDefaults.segmentedColors(),
     onManage: (() -> Unit)? = null,
 ) {
-    ExtensionList(
-        items = skills,
-        modifier = modifier,
-        contentPadding = contentPadding,
-        onManage = onManage,
-        key = { it.skillDir.absolutePath },
-    ) { skill, shapes ->
-        val exposure = when {
-            skill.name in enabledSkills -> SkillExposure.EXPOSED
-            skill.name in hiddenSkills -> SkillExposure.HIDDEN
-            else -> SkillExposure.DISABLED
+    var query by rememberSaveable { mutableStateOf("") }
+    val filtered = remember(skills, query) {
+        val q = query.trim()
+        if (q.isEmpty()) skills
+        else skills.filter { skill ->
+            skill.name.contains(q, ignoreCase = true) || skill.description.contains(q, ignoreCase = true)
         }
-        SkillExposureListItem(
-            title = skill.name,
-            description = skill.description,
-            exposure = exposure,
-            onExposureChange = { onExposureChange(skill.name, it) },
-            shapes = shapes,
-            colors = colors,
-        )
     }
-}
-
-@Composable
-private fun SkillExposureListItem(
-    title: String,
-    description: String,
-    exposure: SkillExposure,
-    onExposureChange: (SkillExposure) -> Unit,
-    shapes: ListItemShapes,
-    colors: ListItemColors,
-) {
-    SegmentedListItem(
-        checked = exposure != SkillExposure.DISABLED,
-        onCheckedChange = { checked ->
-            onExposureChange(if (checked) SkillExposure.EXPOSED else SkillExposure.DISABLED)
-        },
-        shapes = shapes,
-        colors = colors,
-        supportingContent = {
-            Text(
-                text = description,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        trailingContent = {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.width(184.dp)) {
-                SkillExposure.entries.forEachIndexed { index, value ->
-                    SegmentedButton(
-                        selected = exposure == value,
-                        onClick = { onExposureChange(value) },
-                        shape = SegmentedButtonDefaults.itemShape(index, SkillExposure.entries.size),
-                    ) {
-                        Text(
-                            text = stringResource(
-                                when (value) {
-                                    SkillExposure.DISABLED -> R.string.skill_exposure_disabled
-                                    SkillExposure.HIDDEN -> R.string.skill_exposure_hidden
-                                    SkillExposure.EXPOSED -> R.string.skill_exposure_exposed
-                                }
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
+    // 搜出来的第一件事通常是「打开」它；列表可能很长，搜索栏固定在列表上方不跟着滚走
+    val horizontal = contentPadding.calculateLeftPadding(LocalLayoutDirection.current)
+    Column(modifier) {
+        TextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth().padding(start = horizontal, end = horizontal, bottom = 8.dp),
+            placeholder = { Text(stringResource(R.string.skills_page_search_placeholder)) },
+            leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.skills_page_clear_search))
                     }
                 }
+            },
+            singleLine = true,
+            shape = CircleShape,
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceBright,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceBright,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            ),
+        )
+        if (filtered.isEmpty()) {
+            Text(
+                text = stringResource(R.string.skills_page_search_no_result),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = horizontal + 16.dp, vertical = 16.dp),
+            )
+        } else {
+            ExtensionList(
+                items = filtered,
+                modifier = Modifier.weight(1f),
+                contentPadding = contentPadding,
+                onManage = onManage,
+                key = { it.skillDir.absolutePath },
+            ) { skill, shapes ->
+                // 面向 AI 的技能入口只有 use_skill 一个工具；每个技能只决定是否进入它的可用列表
+                ExtensionListItem(
+                    title = skill.name,
+                    description = skill.description,
+                    checked = skill.name in enabledSkills,
+                    onCheckedChange = { checked -> onToggle(skill.name, checked) },
+                    shapes = shapes,
+                    colors = colors,
+                )
             }
-        },
-    ) {
-        Text(title)
+        }
     }
 }
 

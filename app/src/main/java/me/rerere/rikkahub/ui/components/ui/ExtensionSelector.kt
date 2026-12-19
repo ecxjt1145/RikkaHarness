@@ -28,6 +28,7 @@ import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionLifecyclePreset
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.SkillExposure
 import me.rerere.rikkahub.data.model.withSkillExposure
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.data.ai.mcp.McpExposure
@@ -181,9 +182,13 @@ fun ExtensionSelector(
                         SkillsContent(
                             skills = skills,
                             enabledSkills = assistant.enabledSkills,
-                            hiddenSkills = assistant.hiddenSkills,
-                            onExposureChange = { name, exposure ->
-                                onUpdate(assistant.withSkillExposure(name, exposure))
+                            onToggle = { name, enabled ->
+                                onUpdate(
+                                    assistant.withSkillExposure(
+                                        name,
+                                        if (enabled) SkillExposure.EXPOSED else SkillExposure.DISABLED,
+                                    )
+                                )
                             },
                             onManage = onNavigateToSkills,
                         )

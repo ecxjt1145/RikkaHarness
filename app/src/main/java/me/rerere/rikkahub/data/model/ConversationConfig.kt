@@ -34,6 +34,8 @@ data class ConversationConfig(
     val workspaceId: Uuid? = null,
     val enabledSkills: Set<String> = emptySet(),
     val hiddenSkills: Set<String> = emptySet(),
+    /** use_skill 工具的三态；跟着本地工具一起随会话快照。 */
+    val skillToolExposure: McpExposure = McpExposure.EXPOSED,
     val localTools: List<LocalToolOption> = listOf(LocalToolOption.TimeInfo),
     val hiddenLocalTools: List<LocalToolOption> = emptyList(),
     // 扩散模式中已挂载的隐藏工具/技能名。只属于当前会话，不改变助手的暴露状态。
@@ -94,6 +96,7 @@ fun Assistant.toConversationConfig() = ConversationConfig(
     workspaceId = workspaceId,
     enabledSkills = enabledSkills,
     hiddenSkills = hiddenSkills,
+    skillToolExposure = skillToolExposure,
     localTools = localTools,
     hiddenLocalTools = hiddenLocalTools,
 )
@@ -108,6 +111,7 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
     workspaceId = config.workspaceId,
     enabledSkills = config.enabledSkills,
     hiddenSkills = config.hiddenSkills,
+    skillToolExposure = config.skillToolExposure,
     localTools = config.localTools,
     hiddenLocalTools = config.hiddenLocalTools,
 )

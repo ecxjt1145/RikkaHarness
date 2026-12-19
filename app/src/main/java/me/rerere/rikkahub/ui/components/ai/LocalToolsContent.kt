@@ -20,10 +20,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -159,6 +156,49 @@ fun LocalToolsContent(
             }
         }
 
+        // ── Skills 使用（use_skill）：面向 AI 的技能入口只有这一个工具，三态 ──
+        item {
+            val skillExposure = assistant.skillToolExposure
+            SegmentedValueRow(
+                title = "Skills 使用",
+                supporting = "use_skill 工具：关闭不注册，扩散可从目录挂载，开放直接进列表",
+                value = when (skillExposure) {
+                    McpExposure.DISABLED -> "关闭"
+                    McpExposure.HIDDEN -> "扩散"
+                    McpExposure.EXPOSED -> "开放"
+                },
+            ) { dismiss ->
+                MenuCaption("Skills 使用")
+                MenuOptionItem(
+                    label = "关闭",
+                    supporting = "不注册 use_skill 工具",
+                    selected = skillExposure == McpExposure.DISABLED,
+                    onClick = {
+                        onUpdate(assistant.copy(skillToolExposure = McpExposure.DISABLED))
+                        dismiss()
+                    },
+                )
+                MenuOptionItem(
+                    label = "扩散",
+                    supporting = "不直接注册，目录里出现 use_skill 条目，挂载后才可用",
+                    selected = skillExposure == McpExposure.HIDDEN,
+                    onClick = {
+                        onUpdate(assistant.copy(skillToolExposure = McpExposure.HIDDEN))
+                        dismiss()
+                    },
+                )
+                MenuOptionItem(
+                    label = "开放",
+                    supporting = "注册 use_skill，直接列出已启用的技能",
+                    selected = skillExposure == McpExposure.EXPOSED,
+                    onClick = {
+                        onUpdate(assistant.copy(skillToolExposure = McpExposure.EXPOSED))
+                        dismiss()
+                    },
+                )
+            }
+        }
+
         // ── 子代理：三态 + 两个入口 ────────────────────────────────
         item {
             SegmentedValueRow(
@@ -236,28 +276,10 @@ fun LocalToolsContent(
                     Text(stringResource(option.descriptionRes()))
                 },
                 trailingContent = {
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.width(184.dp)) {
-                        McpExposure.entries.forEachIndexed { buttonIndex, value ->
-                            SegmentedButton(
-                                selected = exposure == value,
-                                onClick = {
-                                    onUpdate(assistant.withLocalToolExposure(option, value))
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(buttonIndex, McpExposure.entries.size),
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        when (value) {
-                                            McpExposure.DISABLED -> R.string.skill_exposure_disabled
-                                            McpExposure.HIDDEN -> R.string.skill_exposure_hidden
-                                            McpExposure.EXPOSED -> R.string.skill_exposure_exposed
-                                        }
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
-                        }
-                    }
+                    ExposurePill(
+                        exposure = exposure,
+                        onSelect = { onUpdate(assistant.withLocalToolExposure(option, it)) },
+                    )
                 },
             ) {
                 Text(stringResource(option.titleRes()))

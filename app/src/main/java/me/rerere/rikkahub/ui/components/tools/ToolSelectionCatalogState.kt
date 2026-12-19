@@ -12,11 +12,8 @@ import me.rerere.rikkahub.data.ai.tools.ToolCatalogEntry
 /**
  * 工具目录的选择状态。
  *
- * 一个实例可以喂给任意 UI：扩散模式页写进设置，工具预设写进预设对象。
- * 两边共用同一套展开/搜索逻辑，所以行为不会漂。
- *
- * 与 [ToolCatalogState] 的区别：那个只有展开和搜索（扩散页的三态直接存在设置里），
- * 这个还持有未提交的选择（预设对话框需要它才能「取消」）。
+ * 目前用在工具预设编辑对话框（ToolPresetEditor）里：持有未提交的选择，
+ * 取消时整份丢弃。扩散模式页不再管工具三态（归助手设置），所以那边不需要它。
  */
 class ToolSelectionCatalogState(
     private val entries: List<ToolCatalogEntry>,

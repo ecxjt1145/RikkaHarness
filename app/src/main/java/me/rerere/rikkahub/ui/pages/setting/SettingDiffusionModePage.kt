@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
@@ -32,21 +33,23 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogGroup
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionEntryRef
 import me.rerere.rikkahub.data.ai.tools.buildToolCatalog
-import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogContent
 import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogPlacement
-import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogScope
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionGuideStyle
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionSearchFallback
+import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionToolCategory
 import me.rerere.rikkahub.data.ai.tools.diffusion.diffusionGuideText
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.tools.catalogSummaryItems
 import me.rerere.rikkahub.ui.components.tools.rememberCatalogSummaryState
-import me.rerere.rikkahub.ui.components.tools.toolCatalogItems
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.OptionPickerCard
@@ -55,13 +58,9 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.Slider
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import kotlin.math.roundToInt
 import me.rerere.rikkahub.data.ai.tools.DiffusionEntry
 import me.rerere.rikkahub.data.ai.tools.diffusion.buildCatalogBlock
-import me.rerere.rikkahub.data.ai.tools.diffusion.buildCatalogEnum
 import me.rerere.rikkahub.data.ai.tools.diffusion.estimateCatalogTokens
 import androidx.compose.ui.Alignment
 import me.rerere.rikkahub.data.ai.tools.ToolCatalogEntry
@@ -72,6 +71,7 @@ import me.rerere.rikkahub.ui.components.ui.MenuDivider
 import me.rerere.rikkahub.ui.components.ui.MenuLinkItem
 import me.rerere.hugeicons.stroke.Book01
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.TextButton
 
 private enum class DiffusionTab(val title: String) {
@@ -84,12 +84,14 @@ private enum class DiffusionTab(val title: String) {
  *
  * 两个 Tab 对应两件事：
  *
- * - **工具**：哪些工具直接给模型（暴露）、只在目录里可查（隐藏）、完全不可用（禁用）。
- *   这里是「选择」。
+ * - **工具**：扩散目录自身的行为——自定义分类（大分类，每类带一段给模型看的 catalog）、
+ *   引导强度、目录注入、检索回退与生命周期预设。
  * - **目录**：给每个工具写一行摘要。模型检索时看到的就是这一行。这里是「措辞」。
  *
- * catalog 不是「设置项集合」——它是工具的轻量摘要层。所以这一页只放摘要编辑，
- * 检索回退档位和生命周期预设放到工具 Tab 底部，它们是工具行为的一部分。
+ * 工具三态（暴露 / 隐藏 / 禁用）**不在这里**：它们挂在助手上，是「某个助手用哪些工具」
+ * 的选择，归助手设置里的 MCP 工具页 / 本地工具页 / 扩展页管。这一页只回答「扩散目录
+ * 怎么和模型打交道」。catalog 不是「设置项集合」——它是工具的轻量摘要层，所以目录 Tab
+ * 只放摘要编辑，检索回退档位和生命周期预设放到工具 Tab 底部。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,7 +108,6 @@ fun SettingDiffusionModePage() {
     LaunchedEffect(Unit) { entrancePlayed = true }
 
     val pageState = rememberDiffusionModeState()
-    val catalogState = rememberToolCatalogState()
 
     val assistant = settings.assistants.firstOrNull()
     val skills = remember { skillManager.listSkills() }
@@ -152,18 +153,73 @@ fun SettingDiffusionModePage() {
         ) {
             when (tab) {
                 DiffusionTab.TOOLS -> {
-                    toolCatalogItems(
-                        entries = entries,
-                        query = catalogState.query,
-                        expandedServers = catalogState.expandedServers,
-                        expandedEntries = catalogState.expandedEntries,
-                        onQueryChange = { catalogState.query = it },
-                        onToggleServer = catalogState::toggleServer,
-                        onToggleEntry = catalogState::toggleEntry,
-                        exposureOf = { it.exposure },
-                        onSetExposure = pageState::setToolExposure,
-                        footer = null,
-                    )
+                    // ── 自定义分类（大分类）──────────────────────────
+                    // 工具三态（暴露 / 隐藏 / 禁用）是按助手的设置，去助手设置里改；
+                    // 这里改为管理「大分类」：一组条目 + 一段给模型看的 catalog 文字。
+                    item(key = "category-hint") {
+                        Text(
+                            text = "工具三态（暴露 / 隐藏 / 禁用）在助手设置里按助手调整。这里管理" +
+                                "自定义分类：一个分类是一组条目加一段写给模型看的 catalog；" +
+                                "模型调用 diffusion_mode 的 catalog 会看到它，还能按分类一次性挂载。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                    }
+
+                    item(key = "categories") {
+                        CardGroup {
+                            val categories = settings.diffusionToolCategories
+                            if (categories.isEmpty()) {
+                                item(
+                                    headlineContent = { Text("还没有自定义分类") },
+                                    supportingContent = {
+                                        Text("分类可以横跨 MCP 工具、本地工具和技能")
+                                    },
+                                )
+                            }
+                            categories.forEach { category ->
+                                item(
+                                    onClick = {
+                                        navController.navigate(
+                                            Screen.DiffusionCategoryEditor(category.id.toString())
+                                        )
+                                    },
+                                    leadingContent = {
+                                        CardGroupIcon(
+                                            icon = HugeIcons.Folder01,
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+                                    },
+                                    headlineContent = {
+                                        Text(category.name.ifBlank { "未命名分类" })
+                                    },
+                                    supportingContent = {
+                                        Text(
+                                            text = categorySummaryLine(category),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    trailingContent = {
+                                        Icon(HugeIcons.ArrowRight01, contentDescription = "编辑分类")
+                                    },
+                                )
+                            }
+                            item(
+                                onClick = { navController.navigate(Screen.DiffusionCategoryEditor("new")) },
+                                leadingContent = {
+                                    CardGroupIcon(
+                                        icon = HugeIcons.Add01,
+                                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    )
+                                },
+                                headlineContent = { Text("新建分类") },
+                            )
+                        }
+                    }
 
                     // ── 引导强度 ──────────────────────────────────
                     item(key = "guide") {
@@ -194,20 +250,20 @@ fun SettingDiffusionModePage() {
                     }
 
                     // ── 目录注入 ──────────────────────────────────
-                    item(key = "catalog-content") {
+                    item(key = "catalog-placement") {
                         SegmentedValueRow(
-                            title = "目录内容",
-                            supporting = "未挂载的工具要不要写进请求",
-                            value = settings.diffusionCatalogContent.label(),
+                            title = "注入位置",
+                            supporting = "未挂载目录写进哪里",
+                            value = settings.diffusionCatalogPlacement.label(),
                         ) { dismiss ->
-                            MenuCaption("目录内容")
-                            CatalogContent.entries.forEach { value ->
+                            MenuCaption("注入位置")
+                            CatalogPlacement.entries.forEach { value ->
                                 MenuOptionItem(
                                     label = value.label(),
                                     supporting = value.detail(),
-                                    selected = settings.diffusionCatalogContent == value,
+                                    selected = settings.diffusionCatalogPlacement == value,
                                     onClick = {
-                                        pageState.setCatalogContent(value)
+                                        pageState.setCatalogPlacement(value)
                                         dismiss()
                                     },
                                 )
@@ -215,67 +271,12 @@ fun SettingDiffusionModePage() {
                         }
                     }
 
-                    if (settings.diffusionCatalogContent != CatalogContent.OFF) {
-                        item(key = "catalog-placement") {
-                            SegmentedValueRow(
-                                title = "写入位置",
-                                supporting = "工具描述 / schema / 系统提示词",
-                                value = settings.diffusionCatalogPlacement.label(),
-                            ) { dismiss ->
-                                MenuCaption("写入位置")
-                                CatalogPlacement.entries.forEach { value ->
-                                    MenuOptionItem(
-                                        label = value.label(),
-                                        supporting = value.detail(),
-                                        selected = settings.diffusionCatalogPlacement == value,
-                                        onClick = {
-                                            pageState.setCatalogPlacement(value)
-                                            dismiss()
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        item(key = "catalog-scope") {
-                            SegmentedValueRow(
-                                title = "覆盖范围",
-                                supporting = "注入多少条目",
-                                value = settings.diffusionCatalogScope.label(),
-                            ) { dismiss ->
-                                MenuCaption("覆盖范围")
-                                CatalogScope.entries.forEach { value ->
-                                    MenuOptionItem(
-                                        label = value.label(),
-                                        supporting = value.detail(),
-                                        selected = settings.diffusionCatalogScope == value,
-                                        onClick = {
-                                            pageState.setCatalogScope(value)
-                                            dismiss()
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        if (settings.diffusionCatalogScope == CatalogScope.TOP_N) {
-                            item(key = "catalog-topn") {
-                                TopNSlider(
-                                    value = settings.diffusionCatalogTopN,
-                                    onChange = pageState::setCatalogTopN,
-                                )
-                            }
-                        }
-
-                        item(key = "catalog-preview") {
-                            CatalogInjectionPreview(
-                                entries = entries,
-                                content = settings.diffusionCatalogContent,
-                                placement = settings.diffusionCatalogPlacement,
-                                scope = settings.diffusionCatalogScope,
-                                topN = settings.diffusionCatalogTopN,
-                            )
-                        }
+                    item(key = "catalog-preview") {
+                        CatalogInjectionPreview(
+                            entries = entries,
+                            categories = settings.diffusionToolCategories,
+                            placement = settings.diffusionCatalogPlacement,
+                        )
                     }
 
                     // ── 检索回退 ──────────────────────────────────
@@ -331,6 +332,55 @@ fun SettingDiffusionModePage() {
                 }
 
                 DiffusionTab.CATALOG -> {
+                    // 自定义分类的 catalog：和工具摘要同属「措辞」层，写在这里；是否注入、注到哪
+                    // （对话开头 / 工具 schema / 系统提示词），由工具 Tab 的「目录内容 / 写入位置」决定
+                    val categories = settings.diffusionToolCategories
+                    if (categories.isNotEmpty()) {
+                        item(key = "category-catalog-hint") {
+                            Text(
+                                text = "自定义分类的 catalog：是否写进对话开头 / schema / 系统提示词，" +
+                                    "由「工具」Tab 的目录注入设置决定。点一行去编辑。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                            )
+                        }
+                        items(categories, key = { "category-catalog-${it.id}" }) { category ->
+                            Surface(
+                                onClick = {
+                                    navController.navigate(
+                                        Screen.DiffusionCategoryEditor(category.id.toString())
+                                    )
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceBright,
+                                modifier = Modifier.fillMaxWidth().animateItem(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = category.name.ifBlank { "未命名分类" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = category.catalog.trim().ifBlank { "还没写 catalog" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(HugeIcons.ArrowRight01, contentDescription = "编辑 catalog")
+                                }
+                            }
+                        }
+                    }
+
                     catalogSummaryItems(
                         entries = entries,
                         state = summaryState,
@@ -370,6 +420,20 @@ fun SettingDiffusionModePage() {
         )
     }
 
+}
+
+/** 分类列表那一行的副标题：条目数 · 是否停用 · catalog 的第一行。 */
+private fun categorySummaryLine(category: DiffusionToolCategory): String = buildString {
+    append("${category.entries.size} 个条目")
+    if (!category.enabled) append(" · 已停用")
+    val catalog = category.catalog.trim()
+        .lineSequence()
+        .firstOrNull { it.isNotBlank() }
+        .orEmpty()
+    if (catalog.isNotBlank()) {
+        append(" · ")
+        append(catalog)
+    }
 }
 
 private fun DiffusionSearchFallback.label(): String = when (this) {
@@ -436,136 +500,72 @@ private fun GuidePreviewCard(style: DiffusionGuideStyle, categories: Int) {
     }
 }
 
-// ── 目录注入相关的小组件 ─────────────────────────────────────
-
-/** 一段小标题 + 说明，用于把三个维度分开。 */
-@Composable
-private fun SectionHint(title: String, text: String, topPadding: Dp = 16.dp) {
-    Column(modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = topPadding, bottom = 8.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/** 每类取几条。用滑杆而不是输入框：范围小、只需要粗调。 */
-@Composable
-private fun TopNSlider(value: Int, onChange: (Int) -> Unit) {
-    Column(modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "每个分类取",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "$value 条",
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-        Slider(
-            value = value.toFloat(),
-            onValueChange = { onChange(it.roundToInt()) },
-            valueRange = 1f..20f,
-            steps = 18,
-        )
-    }
-}
-
-private fun CatalogContent.label(): String = when (this) {
-    CatalogContent.OFF -> "不注入"
-    CatalogContent.NAME_HINT -> "名字 + 简短提示"
-    CatalogContent.NAME_ONLY -> "只有名字"
-}
-
-private fun CatalogContent.detail(): String = when (this) {
-    CatalogContent.OFF ->
-        "模型只能主动调用才知道有什么。最省 token，但容易绕路"
-    CatalogContent.NAME_HINT ->
-        "信息最全，但摘要进了前缀——改摘要会让当前会话的缓存失效"
-    CatalogContent.NAME_ONLY ->
-        "体积小，改摘要也不影响前缀。想知道细节再让它 search"
-}
-
 private fun CatalogPlacement.label(): String = when (this) {
-    CatalogPlacement.DESCRIPTION -> "描述（description）"
-    CatalogPlacement.SCHEMA_ENUM -> "schema 参数 enum"
-    CatalogPlacement.BOTH -> "两处都写"
+    CatalogPlacement.CHAT_START -> "会话开头"
+    CatalogPlacement.DIFFUSION_MODE -> "扩散模式"
+    CatalogPlacement.SYSTEM_PROMPT -> "系统提示词"
 }
 
 private fun CatalogPlacement.detail(): String = when (this) {
-    CatalogPlacement.DESCRIPTION ->
-        "写成一段话。模型读着顺，但不会被约束"
-    CatalogPlacement.SCHEMA_ENUM ->
-        "把名字放进 entries 参数的 enum。传错会被挡下，且只放名字"
-    CatalogPlacement.BOTH ->
-        "重复付费，只在调试时用"
+    CatalogPlacement.CHAT_START ->
+        "在第一条用户消息前插一条内部消息，不混进人格提示词"
+    CatalogPlacement.DIFFUSION_MODE ->
+        "写进 diffusion_mode 工具的描述（工具定义的一部分），模型在工具清单里直接读到"
+    CatalogPlacement.SYSTEM_PROMPT ->
+        "追加在系统提示词末尾（助手提示词和记忆之后）"
 }
 
-private fun CatalogScope.label(): String = when (this) {
-    CatalogScope.ALL -> "全部条目"
-    CatalogScope.TOP_N -> "每类前 N 条"
-    CatalogScope.CATEGORIES -> "只写分类和数量"
-}
-
-private fun CatalogScope.detail(): String = when (this) {
-    CatalogScope.ALL ->
-        "一次说清，但条目多时体积大"
-    CatalogScope.TOP_N ->
-        "只列每类最常见的几个，体积和覆盖折中"
-    CatalogScope.CATEGORIES ->
-        "不给名字就不产生锚点，但模型还得再查一次"
+/** 预览用：把工具目录条目换算成扩散 ref。本地工具没有稳定映射（运行时的名字是工具函数名），跳过。 */
+private fun ToolCatalogEntry.previewRef(): DiffusionEntryRef? = when (group) {
+    ToolCatalogGroup.MCP -> {
+        val server = serverId
+        val tool = toolName
+        if (server != null && tool != null) DiffusionEntryRef("mcp", "$server/$tool", title) else null
+    }
+    ToolCatalogGroup.SKILL -> DiffusionEntryRef("skill", skillName ?: title, "skill:$title")
+    ToolCatalogGroup.LOCAL -> null
 }
 
 /** 把当前配置下模型实际会看到的内容显示出来，附体积估算。 */
 @Composable
 private fun CatalogInjectionPreview(
     entries: List<ToolCatalogEntry>,
-    content: CatalogContent,
+    categories: List<DiffusionToolCategory>,
     placement: CatalogPlacement,
-    scope: CatalogScope,
-    topN: Int,
 ) {
-    // 预览按条目 id 造一个和运行时一致的形状
-    val injected = remember(entries, content, placement, scope, topN) {
-        entries.map { entry ->
+    // 预览按条目 id 造一个和运行时一致的形状：只有「扩散」状态的条目算未挂载目录；
+    // 「开放」的条目按 ref 参与自定义分类的可见性判断（和 ChatToolSession.exposedRefs 一致）
+    val hidden = remember(entries) { entries.filter { it.exposure == McpExposure.HIDDEN } }
+    val injected = remember(hidden) {
+        hidden.map { entry ->
+            val kind = entry.group.name.lowercase()
             DiffusionEntry(
                 name = entry.title,
                 id = entry.id,
                 description = entry.description,
                 summary = entry.summary,
-                kind = entry.group.name.lowercase(),
+                kind = kind,
                 server = entry.subgroup,
+                ref = entry.previewRef() ?: DiffusionEntryRef(kind, entry.title, entry.title),
             )
         }
+    }
+    val exposedRefs = remember(entries) {
+        entries.mapNotNull { entry -> entry.takeIf { it.exposure == McpExposure.EXPOSED }?.previewRef() }
     }
     val categoryOf: (DiffusionEntry) -> String = { e ->
         e.server?.takeIf { it.isNotBlank() } ?: e.kind
     }
-
-    val block = remember(injected, content, placement, scope, topN) {
-        if (placement == CatalogPlacement.SCHEMA_ENUM) "" else
-            buildCatalogBlock(injected, content, scope, topN, categoryOf)
-    }
-    val enumNames = remember(injected, placement, scope, topN) {
-        if (placement == CatalogPlacement.DESCRIPTION) emptyList()
-        else buildCatalogEnum(injected, scope, topN, categoryOf)
+    val activeCategories = remember(categories) {
+        categories.filter { it.enabled && it.name.isNotBlank() }
     }
 
-    if (block.isBlank() && enumNames.isEmpty()) return
-
-    val chars = block.length + enumNames.sumOf { it.length + 3 }
-    val tokens = estimateCatalogTokens(chars)
+    // 三个写入位置共用同一段文本；运行时是 buildDiffusionCatalogBlock(controller)
+    val block = remember(injected, activeCategories, exposedRefs) {
+        buildCatalogBlock(injected, categoryOf, activeCategories, exposedRefs)
+    }
+    if (block.isBlank()) return
+    val tokens = estimateCatalogTokens(block.length)
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -578,32 +578,24 @@ private fun CatalogInjectionPreview(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (block.isNotBlank()) {
-                Text(
-                    text = block,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 6.dp),
-                    maxLines = 14,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (enumNames.isNotEmpty()) {
-                Text(
-                    text = "schema enum：${enumNames.size} 个名字",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                Text(
-                    text = enumNames.take(12).joinToString(", ") +
-                        if (enumNames.size > 12) " …" else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
             Text(
-                text = "$chars 字符 · 约 $tokens tokens（每轮）",
+                text = when (placement) {
+                    CatalogPlacement.CHAT_START -> "会话开头（第一条用户消息之前的一条内部消息）："
+                    CatalogPlacement.DIFFUSION_MODE -> "扩散模式工具的描述："
+                    CatalogPlacement.SYSTEM_PROMPT -> "系统提示词末尾："
+                },
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Text(
+                text = block,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp),
+                maxLines = 14,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${block.length} 字符 · 约 $tokens tokens（每轮）",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(top = 8.dp),

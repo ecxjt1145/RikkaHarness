@@ -21,7 +21,9 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.buildDiffusionCatalogBlock
 import me.rerere.rikkahub.data.ai.tools.diffusionGateMessage
+import me.rerere.rikkahub.data.ai.tools.diffusion.CatalogPlacement
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionChangeEvent
 import me.rerere.rikkahub.data.ai.tools.diffusion.DiffusionRuntimeSnapshot
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
@@ -282,6 +284,13 @@ class ChatRequestFactory(
             }
             if (system.isNotBlank()) {
                 add(UIMessage.system(prompt = system).copy(isSynthetic = true))
+            }
+            // 目录写「对话开头」时：一条内部消息放在第一条用户消息之前，不混进系统提示词
+            if (turn.toolSession.catalogPlacement() == CatalogPlacement.CHAT_START) {
+                val catalog = buildDiffusionCatalogBlock(turn.toolSession)
+                if (catalog.isNotBlank()) {
+                    add(UIMessage.user(catalog).copy(isSynthetic = true))
+                }
             }
             // 工具变化说明并进所属的那条用户消息，再走上下文裁剪和续写提示
             addAll(
