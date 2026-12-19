@@ -28,6 +28,7 @@ class DiffusionToolCategoryTest {
         name = "get_time_info",
         id = "local:get_time_info",
         description = "get current time",
+        summary = "get current time",
         kind = "local",
         ref = DiffusionEntryRef("local", "get_time_info", "get_time_info"),
     )
@@ -35,6 +36,7 @@ class DiffusionToolCategoryTest {
         name = "clipboard_tool",
         id = "local:clipboard_tool",
         description = "read or write the clipboard",
+        summary = "read or write the clipboard",
         kind = "local",
         ref = DiffusionEntryRef("local", "clipboard_tool", "clipboard_tool"),
     )
@@ -42,6 +44,7 @@ class DiffusionToolCategoryTest {
         name = "mcp__srv__search",
         id = "mcp:srv/search",
         description = "web search",
+        summary = "web search",
         kind = "mcp",
         server = "srv",
         ref = DiffusionEntryRef("mcp", "server-1/search", "mcp__srv__search"),
@@ -50,6 +53,7 @@ class DiffusionToolCategoryTest {
         name = "skill:pdf",
         id = "skill:pdf",
         description = "pdf skill",
+        summary = "pdf skill",
         kind = "skill",
         ref = DiffusionEntryRef("skill", "pdf", "skill:pdf"),
     )
@@ -226,6 +230,30 @@ class DiffusionToolCategoryTest {
                 "\n\nLoad any of them with `{\"action\": \"mount\", \"names\": [\"<name>\"]}`.",
             block,
         )
+    }
+
+    @Test
+    fun `catalog block only lists entries that have a written catalog summary`() {
+        val noSummary = timeEntry.copy(
+            name = "hidden_without_catalog",
+            id = "local:hidden_without_catalog",
+            summary = "",
+            ref = DiffusionEntryRef("local", "hidden_without_catalog", "hidden_without_catalog"),
+        )
+        val block = buildDiffusionCatalogBlock(
+            CategoryController(listOf(timeEntry, noSummary, webSearch), emptyList())
+        )
+
+        assertTrue(block.contains("Available but not loaded (2):"))
+        assertTrue(block.contains("- get_time_info — get current time"))
+        assertFalse(block.contains("hidden_without_catalog"))
+    }
+
+    @Test
+    fun `catalog block is empty when no entry has a written catalog summary`() {
+        val controller = CategoryController(listOf(clipboardEntry.copy(summary = "")), emptyList())
+
+        assertEquals("", buildDiffusionCatalogBlock(controller))
     }
 
     @Test

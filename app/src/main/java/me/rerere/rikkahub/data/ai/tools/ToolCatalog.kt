@@ -93,6 +93,7 @@ val LOCAL_TOOL_INFOS: List<LocalToolInfo> = listOf(
     LocalToolInfo(LocalToolOption.Tts, "文字转语音", "让 AI 朗读文本"),
     LocalToolInfo(LocalToolOption.PhoneUse, "Phone Use", "通过无障碍服务操作手机界面"),
     LocalToolInfo(LocalToolOption.SessionPool, "会话池", "跨会话发消息、自动回传与静默提醒"),
+    LocalToolInfo(LocalToolOption.HistorySearch, "历史渗透", "在当前会话被压缩截断的历史消息里检索内容"),
     LocalToolInfo(LocalToolOption.DiffusionMode, "扩散模式", "按需挂载隐藏的工具与技能"),
 )
 

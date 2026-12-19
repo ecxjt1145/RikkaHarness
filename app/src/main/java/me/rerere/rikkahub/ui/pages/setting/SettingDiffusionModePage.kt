@@ -253,7 +253,7 @@ fun SettingDiffusionModePage() {
                     item(key = "catalog-placement") {
                         SegmentedValueRow(
                             title = "注入位置",
-                            supporting = "未挂载目录写进哪里",
+                            supporting = "只列写了摘要的条目；选写进哪里",
                             value = settings.diffusionCatalogPlacement.label(),
                         ) { dismiss ->
                             MenuCaption("注入位置")
@@ -389,7 +389,8 @@ fun SettingDiffusionModePage() {
                             summaryState.commit(entry.id)
                         },
                         footer = "写了摘要的条目，检索时用你写的那一行；没写的回退到工具描述的前 60 字。" +
-                            "摘要也会参与检索，所以里面出现的词都搜得到。",
+                            "摘要也会参与检索，所以里面出现的词都搜得到。" +
+                            "未挂载目录的注入也只列写了摘要的条目——没写的不进请求。",
                     )
                 }
             }
@@ -564,7 +565,18 @@ private fun CatalogInjectionPreview(
     val block = remember(injected, activeCategories, exposedRefs) {
         buildCatalogBlock(injected, categoryOf, activeCategories, exposedRefs)
     }
-    if (block.isBlank()) return
+    if (block.isBlank()) {
+        // 未挂载条目一个摘要都没写（或没有未挂载条目）：注入块为空，说明一下为什么看不到
+        if (hidden.isNotEmpty() && hidden.none { it.summary.isNotBlank() }) {
+            Text(
+                text = "未挂载条目里还没有写摘要的（目录 Tab），注入内容为空。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            )
+        }
+        return
+    }
     val tokens = estimateCatalogTokens(block.length)
 
     Surface(

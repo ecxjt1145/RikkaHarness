@@ -105,6 +105,7 @@ object ToolUIRegistry {
         UseSkillToolUI,
         RecentChatsToolUI,
         ConversationSearchToolUI,
+        HistorySearchToolUI,
         EditFileToolUI,
         ReadFileToolUI,
         WriteFileToolUI,

@@ -350,6 +350,8 @@
   <string name="extension_selector_tab_lorebooks">世界书</string>
   <string name="extension_selector_tab_mode_injections">模式注入</string>
   <string name="extension_selector_tab_quick_messages">快捷消息</string>
+  <string name="extension_search_placeholder">搜索扩展</string>
+  <string name="extension_search_no_result">没有匹配的条目</string>
   <string name="extension_selector_tab_skills">Skills</string>
   <string name="extensions_page_agent_skills">Agent Skills</string>
   <string name="extensions_page_agent_skills_desc">管理可供 AI 按需加载的技能包</string>
@@ -1249,6 +1251,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="log_page_record_requests_desc">捕获请求标头、正文和响应元数据</string>
   <string name="chat_message_tool_recent_chats">查看最近的对话</string>
   <string name="chat_message_tool_conversation_search">搜索历史：%1$s</string>
+  <string name="chat_message_tool_history_search">检索历史消息：%1$s</string>
   <string name="assistant_page_local_tools_screen_time_title">屏幕时间</string>
   <string name="assistant_page_local_tools_screen_time_desc">让AI读取你的应用屏幕使用时间</string>
   <string name="assistant_page_local_tools_screen_time_permission_required">请在设置中授予“使用情况访问权限”以使用屏幕使用时间</string>
@@ -1905,6 +1908,10 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="assistant_page_local_tools_phone_use_title">Phone Use</string>
   <string name="assistant_page_local_tools_session_pool_title">会话池</string>
   <string name="assistant_page_local_tools_session_pool_desc">在同一会话池的会话之间收发消息</string>
+  <string name="assistant_page_local_tools_history_search_title">历史渗透</string>
+  <string name="assistant_page_local_tools_history_search_desc">在当前会话被压缩截断的历史消息里按关键词检索（只搜本会话）</string>
+  <string name="assistant_page_local_tools_legacy_title">旧工具</string>
+  <string name="assistant_page_local_tools_legacy_desc">旧测试版残留的工具设置，已停用</string>
   <string name="session_pool_page_title">会话池</string>
   <string name="session_pool_page_new">新建会话池</string>
   <string name="session_pool_page_empty">还没有会话池</string>

@@ -117,6 +117,11 @@ fun Assistant.withMcpToolExposure(
     )
 }
 
+/** 清掉旧测试版留下的占位项；只在读设置/套用会话配置时用。 */
+@Suppress("DEPRECATION")
+fun List<LocalToolOption>.withoutLegacyLocalTools(): List<LocalToolOption> =
+    filterNot { it == LocalToolOption.LegacyRecentChats }
+
 fun Assistant.localToolExposure(option: LocalToolOption): McpExposure = when {
     option in localTools -> McpExposure.EXPOSED
     option in hiddenLocalTools -> McpExposure.HIDDEN

@@ -114,6 +114,8 @@ class ChatRequestFactory(
     suspend fun createContext(
         settings: Settings,
         conversation: Conversation,
+        /** 当前会话的完整消息（含被压缩截断的部分）；宿主传实时状态，默认取传入的快照 */
+        conversationMessages: () -> List<UIMessage> = { conversation.currentMessages },
         onMountedToolsChanged: suspend (Set<String>) -> Unit = {},
         onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit = {},
         onDiffusionChangeLogChanged: suspend (List<DiffusionChangeEvent>) -> Unit = {},
@@ -149,6 +151,7 @@ class ChatRequestFactory(
             allowIdleExpiry = !conversation.isAwaitingToolApproval,
             diffusionUserTurnCount = conversation.config?.diffusionUserTurnCount ?: 0,
             subagentExposure = conversation.config?.subagentExposure ?: McpExposure.DISABLED,
+            conversationMessages = conversationMessages,
             onMountedToolsChanged = onMountedToolsChanged,
             onDiffusionStateChanged = onDiffusionStateChanged,
             onDiffusionChangeLogChanged = onDiffusionChangeLogChanged,

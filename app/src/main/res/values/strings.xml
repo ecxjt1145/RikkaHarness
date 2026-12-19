@@ -351,6 +351,8 @@
   <string name="extension_selector_tab_lorebooks">Lorebooks</string>
   <string name="extension_selector_tab_mode_injections">Mode Injections</string>
   <string name="extension_selector_tab_quick_messages">Quick Messages</string>
+  <string name="extension_search_placeholder">Search extensions</string>
+  <string name="extension_search_no_result">No matches</string>
   <string name="extension_selector_tab_skills">Skills</string>
   <string name="extensions_page_agent_skills">Agent Skills</string>
   <string name="extensions_page_agent_skills_desc">Manage skill packages for AI to load on demand</string>
@@ -1273,6 +1275,7 @@
   <string name="log_page_record_requests_desc">Capture request headers, bodies, and response metadata</string>
   <string name="chat_message_tool_recent_chats">View recent chats</string>
   <string name="chat_message_tool_conversation_search">Search history: %1$s</string>
+  <string name="chat_message_tool_history_search">Search compressed history: %1$s</string>
   <string name="assistant_page_local_tools_screen_time_title">Screen Time</string>
   <string name="assistant_page_local_tools_screen_time_desc">Let the AI read your app screen usage time</string>
   <string name="assistant_page_local_tools_screen_time_permission_required">Please grant the Usage access permission in settings to use screen time</string>
@@ -1903,6 +1906,10 @@
   <string name="assistant_page_local_tools_phone_use_title">Phone Use</string>
   <string name="assistant_page_local_tools_session_pool_title">Session pool</string>
   <string name="assistant_page_local_tools_session_pool_desc">Exchange messages between conversations in the same session pool</string>
+  <string name="assistant_page_local_tools_history_search_title">History search</string>
+  <string name="assistant_page_local_tools_history_search_desc">Search the history of this conversation that context compression cut out (this conversation only)</string>
+  <string name="assistant_page_local_tools_legacy_title">Retired tool</string>
+  <string name="assistant_page_local_tools_legacy_desc">Leftover tool setting from an early beta build; no longer active</string>
   <string name="session_pool_page_title">Session pools</string>
   <string name="session_pool_page_new">New session pool</string>
   <string name="session_pool_page_empty">No session pools yet</string>

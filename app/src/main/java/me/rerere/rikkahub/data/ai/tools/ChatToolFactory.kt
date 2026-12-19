@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpBoundTool
 import me.rerere.rikkahub.data.ai.mcp.McpExposure
@@ -35,6 +36,7 @@ import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.localToolExposure
 import me.rerere.rikkahub.data.model.mcpToolExposureKey
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
@@ -94,6 +96,8 @@ class ChatToolFactory(
         diffusionUserTurnCount: Long = 0,
         isAnonymous: Boolean = false,
         subagentExposure: McpExposure = McpExposure.DISABLED,
+        /** 当前会话的完整消息（含被压缩截断的部分），历史渗透工具每次调用时实时读取 */
+        conversationMessages: () -> List<UIMessage> = { emptyList() },
         onMountedToolsChanged: suspend (Set<String>) -> Unit = {},
         onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit = {},
         onDiffusionChangeLogChanged: suspend (List<DiffusionChangeEvent>) -> Unit = {},
@@ -113,6 +117,7 @@ class ChatToolFactory(
             diffusionUserTurnCount = diffusionUserTurnCount,
             isAnonymous = isAnonymous,
             subagentExposure = subagentExposure,
+            conversationMessages = conversationMessages,
             onMountedToolsChanged = onMountedToolsChanged,
             onDiffusionStateChanged = onDiffusionStateChanged,
             onDiffusionChangeLogChanged = onDiffusionChangeLogChanged,
@@ -201,6 +206,20 @@ class ChatToolFactory(
                             )
                         }
                 }
+            // 历史渗透处于「扩散」态：目录里一条本地工具条目，摘要是工具管理里写的那条
+            if (assistant.localToolExposure(LocalToolOption.HistorySearch) == McpExposure.HIDDEN) {
+                val entryId = catalogEntryId("local", localToolKey(LocalToolOption.HistorySearch))
+                add(
+                    DiffusionEntry(
+                        name = HISTORY_SEARCH_TOOL_NAME,
+                        id = entryId,
+                        description = HISTORY_SEARCH_TOOL_DESCRIPTION,
+                        summary = summaries[entryId].orEmpty(),
+                        kind = "local",
+                        ref = DiffusionEntryRef("local", HISTORY_SEARCH_TOOL_NAME, HISTORY_SEARCH_TOOL_NAME),
+                    )
+                )
+            }
             // use_skill 处于「扩散」态：作为目录里的一条本地工具条目，挂载后才注册
             if (assistant.skillToolExposure == McpExposure.HIDDEN &&
                 (assistant.enabledSkills.isNotEmpty() || assistant.hiddenSkills.isNotEmpty())
@@ -262,6 +281,9 @@ class ChatToolFactory(
                 )
             }
             .forEach { tool -> add(DiffusionEntryRef("local", tool.name, tool.name)) }
+        if (assistant.localToolExposure(LocalToolOption.HistorySearch) == McpExposure.EXPOSED) {
+            add(DiffusionEntryRef("local", HISTORY_SEARCH_TOOL_NAME, HISTORY_SEARCH_TOOL_NAME))
+        }
         if (assistant.skillToolExposure == McpExposure.EXPOSED) {
             assistant.enabledSkills.forEach { name -> add(DiffusionEntryRef("skill", name, "skill:$name")) }
         }
@@ -282,6 +304,7 @@ class ChatToolFactory(
         private val diffusionUserTurnCount: Long,
         private val isAnonymous: Boolean,
         private val subagentExposure: McpExposure,
+        private val conversationMessages: () -> List<UIMessage>,
         private val onMountedToolsChanged: suspend (Set<String>) -> Unit,
         private val onDiffusionStateChanged: suspend (DiffusionRuntimeSnapshot) -> Unit,
         private val onDiffusionChangeLogChanged: suspend (List<DiffusionChangeEvent>) -> Unit,
@@ -315,6 +338,8 @@ class ChatToolFactory(
             .associateBy { it.name }
         private val hiddenSkills = skillManager.listSkills()
             .filter { it.name in assistant.hiddenSkills - assistant.enabledSkills }
+        // 历史渗透：读当前会话被压缩截断的消息；会话状态实时取，压缩刚发生后就能搜到
+        private val historySearch: Tool by lazy { createHistorySearchTool(conversationMessages) }
 
         suspend fun initialize() {
             // 会话恢复时清掉已经不在扩散目录里的旧挂载项，避免工具被关闭后
@@ -521,11 +546,14 @@ class ChatToolFactory(
 
         internal fun mountedHiddenLocalTools(): List<Tool> = buildList {
             addAll(mounted.mapNotNull { hiddenLocalTools[it] })
+            if (HISTORY_SEARCH_TOOL_NAME in mounted) add(historySearch)
             // 子代理是整体挂载的：挂上 subagent 就带来五个 anonymous_* 工具
             if (SUBAGENT_ENTRY_NAME in mounted) {
                 addAll(buildAnonymousTools(conversationId))
             }
         }
+
+        internal fun historySearchTool(): Tool = historySearch
 
         internal fun mountedSkillNames(): Set<String> =
             mounted.asSequence()
@@ -573,6 +601,10 @@ class ChatToolFactory(
                 )
             )
             addAll(session.mountedHiddenLocalTools())
+            // 历史渗透（history_search）：开放时直接注册；扩散时挂载后由 mountedHiddenLocalTools 加入
+            if (assistant.localToolExposure(LocalToolOption.HistorySearch) == McpExposure.EXPOSED) {
+                add(session.historySearchTool())
+            }
             if (assistant.enableRecentChatsReference) {
                 addAll(createConversationTools(conversationRepository, assistant.id))
             }

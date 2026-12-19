@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.datastore
 
+import me.rerere.rikkahub.data.model.withoutLegacyLocalTools
+
 /** 读盘后和每次修改后都要过一遍，保证内存里的设置始终是规整的。 */
 internal fun Settings.normalized(): Settings =
     withBuiltInDefaults().withoutInvalidReferences().withValuesInRange()
@@ -80,7 +82,10 @@ internal fun Settings.withoutInvalidReferences(): Settings {
                 // 过滤掉不存在的快捷消息 ID
                 quickMessageIds = assistant.quickMessageIds.filter { id ->
                     id in validQuickMessageIds
-                }.toSet()
+                }.toSet(),
+                // 清掉旧测试版遗留的本地工具占位项
+                localTools = assistant.localTools.withoutLegacyLocalTools(),
+                hiddenLocalTools = assistant.hiddenLocalTools.withoutLegacyLocalTools(),
             )
         },
         ttsProviders = settings.ttsProviders.distinctBy { it.id },

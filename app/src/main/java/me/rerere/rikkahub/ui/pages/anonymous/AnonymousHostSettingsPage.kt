@@ -765,6 +765,8 @@ private fun localToolLabel(option: LocalToolOption): String = when (option) {
     LocalToolOption.ChartDisplay -> "图表显示"
     LocalToolOption.PhoneUse -> "Phone Use"
     LocalToolOption.SessionPool -> "Session Pool"
+    LocalToolOption.HistorySearch -> "历史渗透"
+    LocalToolOption.LegacyRecentChats -> "旧工具"
     LocalToolOption.DiffusionMode -> "Diffusion Mode"
 }
 
@@ -779,6 +781,8 @@ private fun localToolDescription(option: LocalToolOption): String = when (option
     LocalToolOption.ChartDisplay -> "生成并展示图表"
     LocalToolOption.PhoneUse -> "通过无障碍操作手机界面"
     LocalToolOption.SessionPool -> "会话池工具"
+    LocalToolOption.HistorySearch -> "检索本会话被压缩截断的历史消息"
+    LocalToolOption.LegacyRecentChats -> "旧测试版残留项，已停用"
     LocalToolOption.DiffusionMode -> "扩散模式隐藏工具"
 }
 

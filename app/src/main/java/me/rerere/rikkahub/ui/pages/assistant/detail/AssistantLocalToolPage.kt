@@ -44,6 +44,7 @@ import me.rerere.hugeicons.stroke.JavaScript
 import me.rerere.hugeicons.stroke.MagicWand01
 import me.rerere.hugeicons.stroke.MessageQuestion
 import me.rerere.hugeicons.stroke.MessageMultiple01
+import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.hugeicons.stroke.Tap01
 import me.rerere.hugeicons.stroke.VolumeHigh
@@ -344,6 +345,12 @@ private fun AssistantLocalToolContent(
                 icon = HugeIcons.MessageMultiple01,
                 title = R.string.assistant_page_local_tools_session_pool_title,
                 description = R.string.assistant_page_local_tools_session_pool_desc,
+            )
+            toolItem(
+                option = LocalToolOption.HistorySearch,
+                icon = HugeIcons.Search01,
+                title = R.string.assistant_page_local_tools_history_search_title,
+                description = R.string.assistant_page_local_tools_history_search_desc,
             )
             toolItem(
                 option = LocalToolOption.DiffusionMode,

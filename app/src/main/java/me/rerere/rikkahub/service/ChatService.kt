@@ -1200,6 +1200,8 @@ class ChatService(
             val turn = requestFactory.createContext(
                 settings = settings,
                 conversation = conversation,
+                // 历史渗透工具每次调用都读会话实时状态：中途压缩后也能搜到刚被截断的消息
+                conversationMessages = { session.state.value.currentMessages },
                 onMountedToolsChanged = {
                     // 生命周期快照会同时更新 mountedDiffusionTools；这里保留空回调，
                     // 避免挂载时重复写两次会话配置。

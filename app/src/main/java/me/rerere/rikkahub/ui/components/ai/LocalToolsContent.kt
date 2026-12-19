@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,6 +72,7 @@ private val LOCAL_TOOL_OPTIONS = listOf(
     LocalToolOption.ChartDisplay,
     LocalToolOption.PhoneUse,
     LocalToolOption.SessionPool,
+    LocalToolOption.HistorySearch,
 )
 
 /**
@@ -79,18 +81,15 @@ private val LOCAL_TOOL_OPTIONS = listOf(
  * - 本地工具使用 关闭 / 隐藏 / 开放 三段式
  *
  * 这里只修改 session 视角的 Assistant, 由 ChatVM 决定写回会话快照还是助手默认值。
+ *
+ * 作为 LazyListScope 片段，和上方的搜索栏、标签栏共用同一个 LazyColumn（列表上滑时一起滚走）。
  */
-@Composable
-fun LocalToolsContent(
+fun LazyListScope.localToolsItems(
     assistant: Assistant,
     onUpdate: (Assistant) -> Unit,
-    modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(0.dp),
     diffusionPresets: List<DiffusionLifecyclePreset>,
     selectedDiffusionPresetIds: List<Uuid>,
-    onToggleDiffusionPreset: (Uuid) -> Unit,
-    onClearDiffusionPresets: () -> Unit,
-    onManageDiffusionPresets: () -> Unit,
+    onOpenDiffusionPresetPicker: () -> Unit,
     subagentExposure: McpExposure = McpExposure.DISABLED,
     onSetSubagentExposure: (McpExposure) -> Unit = {},
     onOpenSubagentSessions: () -> Unit = {},
@@ -98,17 +97,10 @@ fun LocalToolsContent(
 ) {
     val diffusionEnabled = assistant.localTools.contains(LocalToolOption.DiffusionMode)
     val options = LOCAL_TOOL_OPTIONS
-    var showPresetPicker by remember { mutableStateOf(false) }
     val selectedPresets = selectedDiffusionPresetIds.mapNotNull { id ->
         diffusionPresets.firstOrNull { it.id == id && it.enabled }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
-        ) {
         // ── 扩散模式：分段控件触发，菜单里选生命周期 ──────────────
         item {
             SegmentedValueRow(
@@ -150,7 +142,7 @@ fun LocalToolsContent(
                     icon = HugeIcons.Settings02,
                     onClick = {
                         dismiss()
-                        showPresetPicker = true
+                        onOpenDiffusionPresetPicker()
                     },
                 )
             }
@@ -285,26 +277,11 @@ fun LocalToolsContent(
                 Text(stringResource(option.titleRes()))
             }
         }
-        }
-    }
-
-    if (showPresetPicker) {
-        DiffusionPresetPickerSheet(
-            presets = diffusionPresets,
-            selectedPresetIds = selectedDiffusionPresetIds,
-            onToggle = onToggleDiffusionPreset,
-            onClear = onClearDiffusionPresets,
-            onManage = {
-                showPresetPicker = false
-                onManageDiffusionPresets()
-            },
-            onDismiss = { showPresetPicker = false },
-        )
-    }
 }
 
+/** 扩散生命周期预设选择弹窗（上滑栏工具管理页点「生命周期预设」或「预设管理」用）。 */
 @Composable
-private fun DiffusionPresetPickerSheet(
+internal fun DiffusionPresetPickerSheet(
     presets: List<DiffusionLifecyclePreset>,
     selectedPresetIds: List<Uuid>,
     onToggle: (Uuid) -> Unit,
@@ -471,6 +448,8 @@ private fun LocalToolOption.titleRes(): Int = when (this) {
     LocalToolOption.ChartDisplay -> R.string.assistant_page_local_tools_chart_display_title
     LocalToolOption.PhoneUse -> R.string.assistant_page_local_tools_phone_use_title
     LocalToolOption.SessionPool -> R.string.assistant_page_local_tools_session_pool_title
+    LocalToolOption.HistorySearch -> R.string.assistant_page_local_tools_history_search_title
+    LocalToolOption.LegacyRecentChats -> R.string.assistant_page_local_tools_legacy_title
     LocalToolOption.DiffusionMode -> R.string.assistant_page_local_tools_diffusion_mode_title
 }
 
@@ -486,5 +465,7 @@ private fun LocalToolOption.descriptionRes(): Int = when (this) {
     LocalToolOption.ChartDisplay -> R.string.assistant_page_local_tools_chart_display_desc
     LocalToolOption.PhoneUse -> R.string.assistant_page_local_tools_phone_use_desc
     LocalToolOption.SessionPool -> R.string.assistant_page_local_tools_session_pool_desc
+    LocalToolOption.HistorySearch -> R.string.assistant_page_local_tools_history_search_desc
+    LocalToolOption.LegacyRecentChats -> R.string.assistant_page_local_tools_legacy_desc
     LocalToolOption.DiffusionMode -> R.string.assistant_page_local_tools_diffusion_mode_desc
 }

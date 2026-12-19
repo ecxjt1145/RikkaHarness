@@ -44,8 +44,9 @@ internal fun catalogPlacementOf(value: String): CatalogPlacement =
  * 生成未挂载目录的那段文本。
  *
  * 三个写入位置（会话开头 / 扩散模式 / 系统提示词）共用这一份，措辞只改这一处。
- * 没有条目时返回空串——不注入就不要留一句「什么也没有」，那只是噪音。
- * 例外：目录为空但还有「直接开放」的自定义分类时，只输出那段分类说明。
+ * **只列写了 catalog（目录 Tab 里那一行摘要）的条目**——没写的等于用户还没决定要不要把它
+ * 摆到模型面前，注入时跳过。没有可列条目时返回空串；只有「直接开放」的自定义分类仍可
+ * 单独输出分类说明。
  */
 fun buildCatalogBlock(
     allEntries: List<DiffusionEntry>,
@@ -55,16 +56,18 @@ fun buildCatalogBlock(
 ): String {
     // 自定义分类那一段：和条目名册用同一套措辞
     val customHint = buildCustomCategoriesHint(allEntries, categories, exposedRefs)
-    if (allEntries.isEmpty()) return customHint
+    // 只列写了 catalog 摘要的条目：没写摘要的回退描述只用于检索，不进注入块
+    val listed = allEntries.filter { it.summary.isNotBlank() }
+    if (listed.isEmpty()) return customHint
 
     return buildString {
-        append("Available but not loaded (${allEntries.size}):\n")
+        append("Available but not loaded (${listed.size}):\n")
         if (customHint.isNotBlank()) {
             append('\n')
             append(customHint)
             append('\n')
         }
-        allEntries.groupBy(categoryOf).toSortedMap().forEach { (category, items) ->
+        listed.groupBy(categoryOf).toSortedMap().forEach { (category, items) ->
             append(category)
             append('\n')
             items.forEach { entry ->

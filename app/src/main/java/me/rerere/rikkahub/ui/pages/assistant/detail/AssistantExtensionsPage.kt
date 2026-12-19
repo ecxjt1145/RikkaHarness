@@ -1,10 +1,23 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -14,21 +27,37 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.SkillExposure
 import me.rerere.rikkahub.data.model.withSkillExposure
-import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
-import me.rerere.rikkahub.ui.components.ai.LorebooksContent
-import me.rerere.rikkahub.ui.components.ai.ModeInjectionsContent
-import me.rerere.rikkahub.ui.components.ai.QuickMessagesContent
-import me.rerere.rikkahub.ui.components.ai.SkillsContent
+import me.rerere.rikkahub.ui.components.ai.ExtensionSearchBar
+import me.rerere.rikkahub.ui.components.ai.ExtensionSearchMatches
+import me.rerere.rikkahub.ui.components.ai.extensionEmptyItem
+import me.rerere.rikkahub.ui.components.ai.extensionSearchMatches
+import me.rerere.rikkahub.ui.components.ai.extensionSearchResultItems
+import me.rerere.rikkahub.ui.components.ai.lorebookExtensionItems
+import me.rerere.rikkahub.ui.components.ai.modeInjectionExtensionItems
+import me.rerere.rikkahub.ui.components.ai.quickMessageExtensionItems
+import me.rerere.rikkahub.ui.components.ai.skillExtensionItems
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.ExtensionTab
 import me.rerere.rikkahub.ui.components.ui.PagerTabs
@@ -36,6 +65,7 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
+import kotlin.math.floor
 
 @Composable
 fun AssistantExtensionsPage(id: String) {
@@ -46,11 +76,59 @@ fun AssistantExtensionsPage(id: String) {
     val navController = LocalNavController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val pagerState = rememberPagerState { ExtensionTab.entries.size }
-    val listPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
     // 页面背景比 sheet 深，列表项用更亮的容器色才分得开
     val listColors = ListItemDefaults.segmentedColors(
         containerColor = MaterialTheme.colorScheme.surfaceBright,
     )
+    var query by rememberSaveable { mutableStateOf("") }
+    val searching = query.isNotBlank()
+    val searchMatches = remember(
+        query, searching, settings.quickMessages, settings.modeInjections, settings.lorebooks, skills,
+    ) {
+        if (searching) {
+            extensionSearchMatches(
+                query = query,
+                quickMessages = settings.quickMessages,
+                modeInjections = settings.modeInjections,
+                lorebooks = settings.lorebooks,
+                skills = skills,
+            )
+        } else {
+            ExtensionSearchMatches(emptyList(), emptyList(), emptyList(), emptyList())
+        }
+    }
+
+    // 每页一个 LazyListState：header 收起的位移由页列表的滚动位置决定
+    val listStates = remember { List(ExtensionTab.entries.size) { LazyListState() } }
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+
+    fun collapseOf(state: LazyListState): Int =
+        if (state.firstVisibleItemIndex > 0) headerHeightPx
+        else state.firstVisibleItemScrollOffset.coerceAtMost(headerHeightPx)
+
+    // 按 pager 的连续位置在当前页和相邻页之间插值：左右滑时 header 跟着两页的
+    // 滚动状态平滑过渡，不会在翻页落定时硬跳一下
+    val collapsePx by remember(listStates) {
+        derivedStateOf {
+            val last = listStates.lastIndex
+            val position = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                .coerceIn(0f, last.toFloat())
+            val base = floor(position).toInt().coerceIn(0, last)
+            val next = (base + 1).coerceAtMost(last)
+            val fraction = (position - base).coerceIn(0f, 1f)
+            val a = collapseOf(listStates[base])
+            if (fraction == 0f || next == base) a
+            else {
+                val b = collapseOf(listStates[next])
+                (a + (b - a) * fraction).toInt()
+            }
+        }
+    }
+    // 进出搜索态时把当前页滚回顶部，让 header 重新露出来
+    LaunchedEffect(searching) {
+        listStates[pagerState.currentPage.coerceIn(listStates.indices)].scrollToItem(0)
+    }
+    val topPadding = with(LocalDensity.current) { headerHeightPx.toDp() }
 
     Scaffold(
         topBar = {
@@ -64,125 +142,205 @@ fun AssistantExtensionsPage(id: String) {
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .clipToBounds(),
         ) {
-            PagerTabs(
-                pagerState = pagerState,
-                tabs = ExtensionTab.entries,
-                modifier = Modifier.padding(bottom = 4.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-            )
-
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                userScrollEnabled = !searching,
+                modifier = Modifier.fillMaxSize(),
             ) { page ->
-                when (page) {
-                    0 -> {
-                        if (settings.quickMessages.isEmpty()) {
-                            ExtensionEmptyState(
-                                message = stringResource(R.string.assistant_extensions_page_empty_quick_messages),
-                                buttonText = stringResource(R.string.assistant_extensions_page_goto_extensions),
-                                onAction = { navController.navigate(Screen.QuickMessages) },
-                                icon = ExtensionTab.QUICK_MESSAGES.icon,
-                            )
-                        } else {
-                            QuickMessagesContent(
-                                contentPadding = listPadding,
-                                colors = listColors,
-                                quickMessages = settings.quickMessages,
-                                selectedIds = assistant.quickMessageIds,
-                                onToggle = { quickMessageId, checked ->
-                                    val newIds = if (checked) assistant.quickMessageIds + quickMessageId
-                                    else assistant.quickMessageIds - quickMessageId
-                                    vm.update(assistant.copy(quickMessageIds = newIds))
-                                },
-                                onManage = { navController.navigate(Screen.QuickMessages) },
-                            )
-                        }
-                    }
+                // stringResource 不能进 LazyColumn 的 content lambda，空状态文案先在这里取好
+                val emptyMessage = when (page) {
+                    0 -> stringResource(R.string.assistant_extensions_page_empty_quick_messages)
+                    1 -> stringResource(R.string.assistant_extensions_page_empty_mode_injections)
+                    2 -> stringResource(R.string.assistant_extensions_page_empty_lorebooks)
+                    3 -> stringResource(R.string.assistant_extensions_page_empty_skills)
+                    else -> ""
+                }
+                val emptyButtonText = when (page) {
+                    0, 3 -> stringResource(R.string.assistant_extensions_page_goto_extensions)
+                    else -> stringResource(R.string.assistant_extensions_page_goto_prompts)
+                }
+                val emptyAction: (() -> Unit)? = when (page) {
+                    0 -> ({ navController.navigate(Screen.QuickMessages) })
+                    1, 2 -> ({ navController.navigate(Screen.Prompts) })
+                    3 -> ({ navController.navigate(Screen.Skills) })
+                    else -> null
+                }
 
-                    1 -> {
-                        if (settings.modeInjections.isEmpty()) {
-                            ExtensionEmptyState(
-                                message = stringResource(R.string.assistant_extensions_page_empty_mode_injections),
-                                buttonText = stringResource(R.string.assistant_extensions_page_goto_prompts),
-                                onAction = { navController.navigate(Screen.Prompts) },
-                                icon = ExtensionTab.MODE_INJECTIONS.icon,
-                            )
-                        } else {
-                            ModeInjectionsContent(
-                                contentPadding = listPadding,
-                                colors = listColors,
-                                modeInjections = settings.modeInjections,
-                                selectedIds = assistant.modeInjectionIds,
-                                onToggle = { injId, checked ->
-                                    val newIds = if (checked) assistant.modeInjectionIds + injId
-                                    else assistant.modeInjectionIds - injId
-                                    vm.update(assistant.copy(modeInjectionIds = newIds))
-                                },
-                                onManage = { navController.navigate(Screen.Prompts) },
-                            )
-                        }
-                    }
-
-                    2 -> {
-                        if (settings.lorebooks.isEmpty()) {
-                            ExtensionEmptyState(
-                                message = stringResource(R.string.assistant_extensions_page_empty_lorebooks),
-                                buttonText = stringResource(R.string.assistant_extensions_page_goto_prompts),
-                                onAction = { navController.navigate(Screen.Prompts) },
-                                icon = ExtensionTab.LOREBOOKS.icon,
-                            )
-                        } else {
-                            LorebooksContent(
-                                contentPadding = listPadding,
-                                colors = listColors,
-                                lorebooks = settings.lorebooks,
-                                selectedIds = assistant.lorebookIds,
-                                onToggle = { injId, checked ->
-                                    val newIds = if (checked) assistant.lorebookIds + injId
-                                    else assistant.lorebookIds - injId
-                                    vm.update(assistant.copy(lorebookIds = newIds))
-                                },
-                                onManage = { navController.navigate(Screen.Prompts) },
-                            )
-                        }
-                    }
-
-                    3 -> {
-                        if (skills.isEmpty()) {
-                            ExtensionEmptyState(
-                                message = stringResource(R.string.assistant_extensions_page_empty_skills),
-                                buttonText = stringResource(R.string.assistant_extensions_page_goto_extensions),
-                                onAction = { navController.navigate(Screen.Skills) },
-                                icon = ExtensionTab.SKILLS.icon,
-                            )
-                        } else {
-                            SkillsContent(
-                                contentPadding = listPadding,
-                                colors = listColors,
-                                skills = skills,
-                                enabledSkills = assistant.enabledSkills,
-                                onToggle = { name, enabled ->
-                                    vm.update(
-                                        assistant.withSkillExposure(
-                                            name,
-                                            if (enabled) SkillExposure.EXPOSED else SkillExposure.DISABLED,
-                                        )
+                LazyColumn(
+                    state = listStates[page],
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = topPadding,
+                        bottom = 8.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                ) {
+                    if (searching) {
+                        extensionSearchResultItems(
+                            matches = searchMatches,
+                            quickMessageSelected = assistant.quickMessageIds,
+                            onQuickMessageToggle = { quickMessageId, checked ->
+                                val newIds = if (checked) assistant.quickMessageIds + quickMessageId
+                                else assistant.quickMessageIds - quickMessageId
+                                vm.update(assistant.copy(quickMessageIds = newIds))
+                            },
+                            modeInjectionSelected = assistant.modeInjectionIds,
+                            onModeInjectionToggle = { injId, checked ->
+                                val newIds = if (checked) assistant.modeInjectionIds + injId
+                                else assistant.modeInjectionIds - injId
+                                vm.update(assistant.copy(modeInjectionIds = newIds))
+                            },
+                            lorebookSelected = assistant.lorebookIds,
+                            onLorebookToggle = { lorebookId, checked ->
+                                val newIds = if (checked) assistant.lorebookIds + lorebookId
+                                else assistant.lorebookIds - lorebookId
+                                vm.update(assistant.copy(lorebookIds = newIds))
+                            },
+                            enabledSkills = assistant.enabledSkills,
+                            onSkillToggle = { name, enabled ->
+                                vm.update(
+                                    assistant.withSkillExposure(
+                                        name,
+                                        if (enabled) SkillExposure.EXPOSED else SkillExposure.DISABLED,
                                     )
-                                },
-                                onManage = { navController.navigate(Screen.Skills) },
-                            )
+                                )
+                            },
+                            colors = listColors,
+                        )
+                    } else {
+                        when (page) {
+                            0 -> if (settings.quickMessages.isEmpty()) {
+                                extensionEmptyItem(
+                                    message = emptyMessage,
+                                    buttonText = emptyButtonText,
+                                    onAction = emptyAction,
+                                    icon = ExtensionTab.QUICK_MESSAGES.icon,
+                                )
+                            } else {
+                                quickMessageExtensionItems(
+                                    quickMessages = settings.quickMessages,
+                                    selectedIds = assistant.quickMessageIds,
+                                    onToggle = { quickMessageId, checked ->
+                                        val newIds = if (checked) assistant.quickMessageIds + quickMessageId
+                                        else assistant.quickMessageIds - quickMessageId
+                                        vm.update(assistant.copy(quickMessageIds = newIds))
+                                    },
+                                    onManage = { navController.navigate(Screen.QuickMessages) },
+                                    colors = listColors,
+                                )
+                            }
+
+                            1 -> if (settings.modeInjections.isEmpty()) {
+                                extensionEmptyItem(
+                                    message = emptyMessage,
+                                    buttonText = emptyButtonText,
+                                    onAction = emptyAction,
+                                    icon = ExtensionTab.MODE_INJECTIONS.icon,
+                                )
+                            } else {
+                                modeInjectionExtensionItems(
+                                    modeInjections = settings.modeInjections,
+                                    selectedIds = assistant.modeInjectionIds,
+                                    onToggle = { injId, checked ->
+                                        val newIds = if (checked) assistant.modeInjectionIds + injId
+                                        else assistant.modeInjectionIds - injId
+                                        vm.update(assistant.copy(modeInjectionIds = newIds))
+                                    },
+                                    onManage = { navController.navigate(Screen.Prompts) },
+                                    colors = listColors,
+                                )
+                            }
+
+                            2 -> if (settings.lorebooks.isEmpty()) {
+                                extensionEmptyItem(
+                                    message = emptyMessage,
+                                    buttonText = emptyButtonText,
+                                    onAction = emptyAction,
+                                    icon = ExtensionTab.LOREBOOKS.icon,
+                                )
+                            } else {
+                                lorebookExtensionItems(
+                                    lorebooks = settings.lorebooks,
+                                    selectedIds = assistant.lorebookIds,
+                                    onToggle = { lorebookId, checked ->
+                                        val newIds = if (checked) assistant.lorebookIds + lorebookId
+                                        else assistant.lorebookIds - lorebookId
+                                        vm.update(assistant.copy(lorebookIds = newIds))
+                                    },
+                                    onManage = { navController.navigate(Screen.Prompts) },
+                                    colors = listColors,
+                                )
+                            }
+
+                            3 -> if (skills.isEmpty()) {
+                                extensionEmptyItem(
+                                    message = emptyMessage,
+                                    buttonText = emptyButtonText,
+                                    onAction = emptyAction,
+                                    icon = ExtensionTab.SKILLS.icon,
+                                )
+                            } else {
+                                skillExtensionItems(
+                                    skills = skills,
+                                    enabledSkills = assistant.enabledSkills,
+                                    onToggle = { name, enabled ->
+                                        vm.update(
+                                            assistant.withSkillExposure(
+                                                name,
+                                                if (enabled) SkillExposure.EXPOSED else SkillExposure.DISABLED,
+                                            )
+                                        )
+                                    },
+                                    onManage = { navController.navigate(Screen.Skills) },
+                                    colors = listColors,
+                                )
+                            }
                         }
+                    }
+                }
+            }
+
+            // 唯一的一份 header：不随 pager 翻页移动，跟着当前页列表上滑收起。
+            // 实底色盖住从下面滑过的列表内容，收起时字不会从搜索栏和标签后面透出来。
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .offset { IntOffset(0, -collapsePx) }
+                    .background(CustomColors.topBarColors.containerColor)
+                    .onSizeChanged { headerHeightPx = it.height }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                ExtensionSearchBar(
+                    query = query,
+                    onQueryChange = { query = it },
+                )
+                AnimatedVisibility(
+                    visible = !searching,
+                    enter = fadeIn(tween(180, easing = HeaderEaseOut)) +
+                        expandVertically(tween(180, easing = HeaderEaseOut)),
+                    exit = fadeOut(tween(120, easing = HeaderEaseOut)) +
+                        shrinkVertically(tween(150, easing = HeaderEaseOut)),
+                ) {
+                    Box(modifier = Modifier.padding(top = 12.dp)) {
+                        PagerTabs(
+                            pagerState = pagerState,
+                            tabs = ExtensionTab.entries,
+                        )
                     }
                 }
             }
         }
     }
 }
+
+/** 进出搜索态时标签行收放的曲线：快起慢停，和系统动效一致。 */
+private val HeaderEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)

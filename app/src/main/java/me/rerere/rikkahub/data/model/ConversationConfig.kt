@@ -112,8 +112,8 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
     enabledSkills = config.enabledSkills,
     hiddenSkills = config.hiddenSkills,
     skillToolExposure = config.skillToolExposure,
-    localTools = config.localTools,
-    hiddenLocalTools = config.hiddenLocalTools,
+    localTools = config.localTools.withoutLegacyLocalTools(),
+    hiddenLocalTools = config.hiddenLocalTools.withoutLegacyLocalTools(),
 )
 
 /** 会话视角下的助手：会话开始后，会话持有的字段覆盖助手自身的值。 */
