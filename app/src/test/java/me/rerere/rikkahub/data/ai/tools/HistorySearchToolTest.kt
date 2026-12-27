@@ -132,8 +132,116 @@ class HistorySearchToolTest {
         assertEquals("1", json["scope_messages"]!!.jsonPrimitive.content)
         assertEquals("1", json["total_matches"]!!.jsonPrimitive.content)
         val match = json["matches"]!!.jsonArray.single().jsonObject
+        assertEquals("1", match["number"]!!.jsonPrimitive.content)
         assertEquals("0", match["position"]!!.jsonPrimitive.content)
         assertTrue(match["snippet"]!!.jsonPrimitive.content.contains("[生日]"))
+        assertTrue(json["hint"]!!.jsonPrimitive.content.contains("expand"))
+    }
+
+    @Test
+    fun `search results are numbered from 1 and expand reads one back in full`() = runTest {
+        val messages = listOf(
+            message("第一段关于 splash 的记录", role = MessageRole.USER),
+            message("第二段 splash 的说明", role = MessageRole.ASSISTANT),
+            checkpoint("summary"),
+            message("splash 还在上下文里", role = MessageRole.USER),
+        )
+        val tool = createHistorySearchTool { messages }
+
+        val search = Json.parseToJsonElement(
+            (tool.execute(Json.parseToJsonElement("""{"query":"splash"}""")).single() as UIMessagePart.Text).text
+        ).jsonObject
+        val matches = search["matches"]!!.jsonArray
+        assertEquals(listOf("1", "2"), matches.map { it.jsonObject["number"]!!.jsonPrimitive.content })
+
+        val expanded = Json.parseToJsonElement(
+            (tool.execute(Json.parseToJsonElement("""{"expand":[2]}""")).single() as UIMessagePart.Text).text
+        ).jsonObject
+        val item = expanded["expanded"]!!.jsonArray.single().jsonObject
+        assertEquals("2", item["number"]!!.jsonPrimitive.content)
+        assertEquals("1", item["position"]!!.jsonPrimitive.content)
+        assertEquals("第二段 splash 的说明", item["text"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `expand returns only text parts and never reasoning or tool calls`() = runTest {
+        val rich = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Reasoning(reasoning = "深度思考：不该出现"),
+                UIMessagePart.Text("这是正文第一段 splash 说明"),
+                UIMessagePart.Tool(
+                    toolCallId = "call_1",
+                    toolName = "mcp__demo__shell",
+                    input = "{\"command\":\"secret-tool-input\"}",
+                    output = listOf(UIMessagePart.Text("secret-tool-output")),
+                ),
+                UIMessagePart.Text("这是正文第二段"),
+            ),
+        )
+        val messages = listOf(message("提到 splash 的问题"), rich, checkpoint("summary"), message("现在的对话"))
+        val tool = createHistorySearchTool { messages }
+
+        tool.execute(Json.parseToJsonElement("""{"query":"splash"}"""))
+        val expanded = Json.parseToJsonElement(
+            (tool.execute(Json.parseToJsonElement("""{"expand":[2]}""")).single() as UIMessagePart.Text).text
+        ).jsonObject
+        val item = expanded["expanded"]!!.jsonArray.single().jsonObject
+        val text = item["text"]!!.jsonPrimitive.content
+        assertEquals("这是正文第一段 splash 说明\n\n这是正文第二段", text)
+        assertFalse(text.contains("深度思考"))
+        assertFalse(text.contains("secret-tool"))
+        val omitted = item["omitted"]!!.jsonObject
+        assertEquals("1", omitted["reasoning"]!!.jsonPrimitive.content)
+        assertEquals("1", omitted["tools"]!!.jsonPrimitive.content)
+
+        // 命中消息只有纯文本时没有 omitted 字段
+        val plain = Json.parseToJsonElement(
+            (tool.execute(Json.parseToJsonElement("""{"expand":[1]}""")).single() as UIMessagePart.Text).text
+        ).jsonObject
+        val first = plain["expanded"]!!.jsonArray.single().jsonObject
+        assertEquals("提到 splash 的问题", first["text"]!!.jsonPrimitive.content)
+        assertFalse(first.containsKey("omitted"))
+    }
+
+    @Test
+    fun `expand before any search fails with a clear message`() = runTest {
+        val tool = createHistorySearchTool { listOf(message("hello")) }
+        val error = runCatching {
+            tool.execute(Json.parseToJsonElement("""{"expand":[1]}"""))
+        }.exceptionOrNull()
+        assertTrue(error != null && error.message!!.contains("No previous"))
+    }
+
+    @Test
+    fun `expand with an unknown number fails and lists the valid range`() = runTest {
+        val tool = createHistorySearchTool { listOf(message("splash one"), checkpoint("summary")) }
+        tool.execute(Json.parseToJsonElement("""{"query":"splash"}"""))
+        val error = runCatching {
+            tool.execute(Json.parseToJsonElement("""{"expand":[5]}"""))
+        }.exceptionOrNull()
+        assertTrue(error != null && error.message!!.contains("1..1"))
+    }
+
+    @Test
+    fun `a new search replaces the numbering`() = runTest {
+        val messages = listOf(
+            message("apple and pear"),
+            message("apple only"),
+            checkpoint("summary"),
+            message("now"),
+        )
+        val tool = createHistorySearchTool { messages }
+
+        tool.execute(Json.parseToJsonElement("""{"query":"apple"}"""))
+        val second = Json.parseToJsonElement(
+            (tool.execute(Json.parseToJsonElement("""{"query":"pear"}""")).single() as UIMessagePart.Text).text
+        ).jsonObject
+        assertEquals("1", second["matches"]!!.jsonArray.single().jsonObject["number"]!!.jsonPrimitive.content)
+        val expanded = Json.parseToJsonElement(
+            (tool.execute(Json.parseToJsonElement("""{"expand":[1]}""")).single() as UIMessagePart.Text).text
+        ).jsonObject
+        assertEquals("apple and pear", expanded["expanded"]!!.jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content)
     }
 
     @Test

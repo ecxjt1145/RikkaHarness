@@ -189,6 +189,7 @@ class SettingsStore internal constructor(
         val DIFFUSION_GUIDE_STYLE = stringPreferencesKey("diffusion_guide_style")
         val DIFFUSION_CATALOG_PLACEMENT = stringPreferencesKey("diffusion_catalog_placement")
         val DIFFUSION_TOOL_CATEGORIES = stringPreferencesKey("diffusion_tool_categories")
+        val SKILL_CATEGORIES = stringPreferencesKey("skill_categories")
         val ENABLED_FILE_WHITELIST_PRESETS = stringPreferencesKey("enabled_file_whitelist_presets")
 
         // 备份提醒

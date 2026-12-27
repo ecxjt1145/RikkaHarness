@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.datastore
 
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
+import me.rerere.rikkahub.data.model.mcpToolExposureKey
 import me.rerere.rikkahub.data.model.withoutLegacyLocalTools
+import me.rerere.rikkahub.data.skills.UNCATEGORIZED_SKILL_CATEGORY_ID
 
 /** 读盘后和每次修改后都要过一遍，保证内存里的设置始终是规整的。 */
 internal fun Settings.normalized(): Settings =
@@ -59,6 +62,9 @@ internal fun Settings.withoutInvalidReferences(): Settings {
     val validModeInjectionIds = settings.modeInjections.map { it.id }.toSet()
     val validLorebookIds = settings.lorebooks.map { it.id }.toSet()
     val validQuickMessageIds = settings.quickMessages.map { it.id }.toSet()
+    // 大类总闸按分类 id 存；「未分类」也有自己的虚拟 id
+    val validSkillCategoryIds = settings.skillCategories.mapTo(HashSet()) { it.id.toString() } +
+        UNCATEGORIZED_SKILL_CATEGORY_ID.toString()
     val validModelIds by lazy { settings.providers.flatMap { it.models }.mapTo(HashSet()) { it.id } }
     val asrProviders = settings.asrProviders.distinctBy { it.id }
     return settings.copy(
@@ -66,11 +72,30 @@ internal fun Settings.withoutInvalidReferences(): Settings {
             provider.copyProvider(models = provider.models.distinctBy { model -> model.id })
         },
         assistants = settings.assistants.distinctBy { it.id }.map { assistant ->
+            // 旧数据迁移：服务器级「隐藏」(hiddenMcpServers) 改成「服务器开关打开 + 该服务器下
+            // 没关闭的工具显式隐藏」。之后服务器只剩开/关，三态全在工具自己身上。
+            // 迁移后 hiddenMcpServers 清空，下次归一化就是空操作。
+            val legacyHiddenServers = assistant.hiddenMcpServers.filter { it in validMcpServerIds }
+            val migratedToolExposure = if (legacyHiddenServers.isEmpty()) {
+                assistant.mcpToolExposure
+            } else {
+                assistant.mcpToolExposure.toMutableMap().apply {
+                    legacyHiddenServers.forEach { serverId ->
+                        val server = settings.mcpServers.firstOrNull { it.id == serverId } ?: return@forEach
+                        server.commonOptions.tools.forEach { tool ->
+                            val key = mcpToolExposureKey(serverId, tool.name)
+                            val current = this[key] ?: tool.exposure
+                            if (current != McpExposure.DISABLED) this[key] = McpExposure.HIDDEN
+                        }
+                    }
+                }
+            }
             assistant.copy(
-                // 过滤掉不存在的 MCP 服务器 ID
-                mcpServers = assistant.mcpServers.filter { serverId ->
-                    serverId in validMcpServerIds
-                }.toSet(),
+                // 过滤掉不存在的 MCP 服务器 ID；旧的隐藏服务器并入开关打开的集合
+                mcpServers = (assistant.mcpServers + legacyHiddenServers)
+                    .filterTo(LinkedHashSet()) { serverId -> serverId in validMcpServerIds },
+                hiddenMcpServers = emptySet(),
+                mcpToolExposure = migratedToolExposure,
                 // 过滤掉不存在的模式注入 ID
                 modeInjectionIds = assistant.modeInjectionIds.filter { id ->
                     id in validModeInjectionIds
@@ -86,6 +111,9 @@ internal fun Settings.withoutInvalidReferences(): Settings {
                 // 清掉旧测试版遗留的本地工具占位项
                 localTools = assistant.localTools.withoutLegacyLocalTools(),
                 hiddenLocalTools = assistant.hiddenLocalTools.withoutLegacyLocalTools(),
+                // 过滤掉已经不存在的分类 id
+                disabledSkillCategories = assistant.disabledSkillCategories
+                    .filterTo(LinkedHashSet()) { it in validSkillCategoryIds },
             )
         },
         ttsProviders = settings.ttsProviders.distinctBy { it.id },

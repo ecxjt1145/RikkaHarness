@@ -70,8 +70,9 @@ class ToolPresetDraft(
                 .filter { it.group == ToolCatalogGroup.SKILL && exposureOf(it) == McpExposure.EXPOSED }
                 .mapNotNull { it.skillName }
                 .toSet(),
+            // 服务器只剩开/关：工具里还有没关的（开放或扩散）就把服务器打开
             mcpServers = catalogEntries
-                .filter { it.group == ToolCatalogGroup.MCP && exposureOf(it) == McpExposure.EXPOSED }
+                .filter { it.group == ToolCatalogGroup.MCP && exposureOf(it) != McpExposure.DISABLED }
                 .mapNotNull { it.serverId }
                 .toSet(),
             // 显式写下每个 MCP 工具的状态：预设里没有「跟随」这一层，

@@ -7,6 +7,8 @@ import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.skills.SkillCategory
+import me.rerere.rikkahub.data.skills.effectiveExposedSkillNames
 import kotlin.uuid.Uuid
 
 /**
@@ -78,13 +80,14 @@ fun AnonymousHostConfig.Companion.fromAssistant(
     hostConversationId: Uuid,
     assistant: Assistant,
     fallbackModelId: Uuid? = null,
+    skillCategories: List<SkillCategory> = emptyList(),
 ): AnonymousHostConfig = AnonymousHostConfig(
     hostConversationId = hostConversationId,
     defaultModelId = assistant.chatModelId ?: fallbackModelId,
     defaultLocalTools = assistant.localTools,
     defaultMcpServers = assistant.mcpServers,
     defaultMcpToolExposure = assistant.mcpToolExposure,
-    defaultSkills = assistant.enabledSkills,
+    defaultSkills = assistant.effectiveExposedSkillNames(skillCategories),
     defaultSystemPrompt = assistant.systemPrompt,
     defaultTemperature = assistant.temperature,
     defaultTopP = assistant.topP,
@@ -98,12 +101,13 @@ fun AnonymousHostConfig.Companion.fromAssistant(
 fun AnonymousHostConfig.withDefaultsFromAssistant(
     assistant: Assistant,
     fallbackModelId: Uuid? = null,
+    skillCategories: List<SkillCategory> = emptyList(),
 ): AnonymousHostConfig = copy(
     defaultModelId = assistant.chatModelId ?: fallbackModelId,
     defaultLocalTools = assistant.localTools,
     defaultMcpServers = assistant.mcpServers,
     defaultMcpToolExposure = assistant.mcpToolExposure,
-    defaultSkills = assistant.enabledSkills,
+    defaultSkills = assistant.effectiveExposedSkillNames(skillCategories),
     defaultSystemPrompt = assistant.systemPrompt,
     defaultTemperature = assistant.temperature,
     defaultTopP = assistant.topP,
@@ -125,5 +129,6 @@ fun Settings.anonymousHostConfigOrFallback(host: Conversation): AnonymousHostCon
         hostConversationId = host.id,
         assistant = hostAssistant,
         fallbackModelId = chatModelId,
+        skillCategories = skillCategories,
     )
 }

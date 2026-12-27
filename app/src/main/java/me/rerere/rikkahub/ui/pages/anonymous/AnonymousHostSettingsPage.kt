@@ -129,6 +129,7 @@ fun AnonymousHostSettingsPage(hostId: String) {
                 hostConversationId = hostUuid,
                 assistant = it,
                 fallbackModelId = settings.chatModelId,
+                skillCategories = settings.skillCategories,
             )
         }
     }
@@ -312,7 +313,7 @@ fun AnonymousHostSettingsPage(hostId: String) {
                     onCopyFromAssistant = {
                         val assistant = settings.assistants.firstOrNull { it.id == defaultHost.assistantId }
                         if (assistant != null) {
-                            updateConfig { it.withDefaultsFromAssistant(assistant, settings.chatModelId) }
+                            updateConfig { it.withDefaultsFromAssistant(assistant, settings.chatModelId, settings.skillCategories) }
                         } else {
                             toaster.show("找不到宿主所属助手", type = ToastType.Error)
                         }

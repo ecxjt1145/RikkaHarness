@@ -202,6 +202,14 @@ data class Settings(
      */
     val diffusionCatalogSummaries: Map<String, String> = emptyMap(),
     /**
+     * 用户自定义的 Skills 分类（大分类）。
+     *
+     * 分类本身不进入 AI 的目录，也没有三态：只有一个挂在助手上的开/关总闸
+     * （见 Assistant.disabledSkillCategories）。关掉 = 暂停整个大类，成员的三态原样保留。
+     * 成员存技能名；没被任何分类收进去的技能在界面上归「未分类」。
+     */
+    val skillCategories: List<me.rerere.rikkahub.data.skills.SkillCategory> = emptyList(),
+    /**
      * 用户自定义的扩散工具分类（大分类）。
      *
      * 分类有自己的 catalog 文字，`diffusion_mode` 的 catalog 结果会把它返回给模型；

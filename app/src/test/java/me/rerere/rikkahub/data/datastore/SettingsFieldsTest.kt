@@ -25,6 +25,7 @@ import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Tag
+import me.rerere.rikkahub.data.skills.SkillCategory
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.search.SearchCommonOptions
@@ -228,6 +229,13 @@ private val SAMPLE = Settings(
             entries = listOf(DiffusionEntryRef("local", "get_time_info", "get_time_info")),
         )
     ),
+    skillCategories = listOf(
+        SkillCategory(
+            id = id(45),
+            name = "skills",
+            members = listOf("skill-a", "skill-b"),
+        )
+    ),
     sponsorAlertDismissedAt = 7,
 )
 
@@ -292,6 +300,7 @@ private val STORED_KEYS = setOf(
     "diffusion_catalog_placement",
     "diffusion_lifecycle_presets",
     "diffusion_tool_categories",
+    "skill_categories",
     "enabled_file_whitelist_presets",
     "backup_reminder_config",
     "sponsor_alert_dismissed_at",

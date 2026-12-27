@@ -224,6 +224,10 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         json(DIFFUSION_TOOL_CATEGORIES, Settings::diffusionToolCategories) {
             copy(diffusionToolCategories = it)
         },
+        // Skills 分类（大分类）：只用于界面分组，不进 AI 的工具目录。
+        json(SKILL_CATEGORIES, Settings::skillCategories) {
+            copy(skillCategories = it)
+        },
         json(ENABLED_FILE_WHITELIST_PRESETS, Settings::enabledFileWhitelistPresets) {
             copy(enabledFileWhitelistPresets = it)
         },

@@ -16,6 +16,9 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.alpha
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +26,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -68,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -97,9 +103,10 @@ import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpStatus
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.mcpServerExposure
+import me.rerere.rikkahub.data.model.mcpServerEnabled
+import me.rerere.rikkahub.data.model.mcpToolExposureKey
 import me.rerere.rikkahub.data.model.mcpToolExposureOf
-import me.rerere.rikkahub.data.model.withMcpServerExposure
+import me.rerere.rikkahub.data.model.withMcpServerEnabled
 import me.rerere.rikkahub.data.model.withMcpToolExposure
 import me.rerere.rikkahub.ui.components.ui.RotatingChevron
 import me.rerere.rikkahub.ui.components.ui.Tag
@@ -120,7 +127,7 @@ fun McpPickerButton(
     val status by mcpManager.syncingStatus.collectAsStateWithLifecycle()
     val loading = status.values.any { it == McpStatus.Connecting }
     val enabledServers = servers.fastFilter {
-        it.commonOptions.enable && assistant.mcpServerExposure(it.id) != McpExposure.DISABLED
+        it.commonOptions.enable && assistant.mcpServerEnabled(it.id)
     }
     ToggleSurface(
         modifier = modifier,
@@ -224,7 +231,7 @@ fun McpPickerListItem(
     val status by mcpManager.syncingStatus.collectAsStateWithLifecycle()
     val loading = status.values.any { it == McpStatus.Connecting }
     val enabledServers = servers.fastFilter {
-        it.commonOptions.enable && assistant.mcpServerExposure(it.id) != McpExposure.DISABLED
+        it.commonOptions.enable && assistant.mcpServerEnabled(it.id)
     }
 
     SegmentedListItem(
@@ -323,16 +330,51 @@ fun McpPicker(
     val mcpManager = koinInject<McpManager>()
     val enabledServers = servers.fastFilter { it.commonOptions.enable }
     var expandedServers by remember { mutableStateOf<Set<Uuid>>(emptySet()) }
+    // 多选：长按工具进入，可跨服务器累加；批量操作在底部面板
+    var selectMode by remember { mutableStateOf(false) }
+    var selectedTools by remember { mutableStateOf(emptySet<String>()) }
 
+    fun exitSelection() {
+        selectMode = false
+        selectedTools = emptySet()
+    }
+
+    fun updateSelectedTools(transform: (McpExposure) -> McpExposure) {
+        if (selectedTools.isEmpty()) return
+        var updated = assistant
+        selectedTools.forEach { key ->
+            val serverId = key.substringBefore('/')
+            val toolName = key.substringAfter('/')
+            val server = enabledServers.firstOrNull { it.id.toString() == serverId } ?: return@forEach
+            val tool = server.commonOptions.tools.firstOrNull { it.name == toolName } ?: return@forEach
+            val current = updated.mcpToolExposureOf(server.id, tool.name, tool.exposure)
+            updated = updated.withMcpToolExposure(server.id, tool.name, transform(current))
+        }
+        onUpdateAssistant(updated)
+    }
+
+    val layoutDirection = LocalLayoutDirection.current
+    val showBar = selectMode && selectedTools.isNotEmpty()
+    val listPadding = if (showBar) {
+        PaddingValues(
+            start = contentPadding.calculateStartPadding(layoutDirection),
+            top = contentPadding.calculateTopPadding(),
+            end = contentPadding.calculateEndPadding(layoutDirection),
+            bottom = contentPadding.calculateBottomPadding() + 200.dp,
+        )
+    } else {
+        contentPadding
+    }
+    Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = contentPadding,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = listPadding,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         enabledServers.forEachIndexed { _, server ->
             item(key = "server-${server.id}") {
                 val status by mcpManager.getStatus(server).collectAsStateWithLifecycle(McpStatus.Idle)
-                val serverExposure = assistant.mcpServerExposure(server.id)
+                val serverEnabled = assistant.mcpServerEnabled(server.id)
                 val expanded = server.id in expandedServers
                 val interactionSource = remember { MutableInteractionSource() }
                 val pressed by interactionSource.collectIsPressedAsState()
@@ -358,7 +400,7 @@ fun McpPicker(
                             },
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        // 整个服务器头部区域都可点击展开，按钮自己会消费点击
+                        // 整个服务器头部区域都可点击展开，开关自己会消费点击
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -405,18 +447,19 @@ fun McpPicker(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    text = mcpStatusLabel(status),
+                                    text = mcpStatusLabel(status) + if (!serverEnabled) " · 已暂停" else "",
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                ExposurePill(
-                                    exposure = serverExposure,
-                                    onSelect = { value ->
-                                        onUpdateAssistant(assistant.withMcpServerExposure(server.id, value))
-                                        if (value != McpExposure.HIDDEN) {
+                                // 服务器只有一个开/关：关掉只是暂停整个服务器，工具自己的三态不动
+                                Switch(
+                                    checked = serverEnabled,
+                                    onCheckedChange = { enabled ->
+                                        onUpdateAssistant(assistant.withMcpServerEnabled(server.id, enabled))
+                                        if (!enabled) {
                                             server.commonOptions.tools
                                                 .map { tool -> "mcp__${server.commonOptions.name}__${tool.name}" }
                                                 .filter { it in mountedDiffusionTools }
@@ -444,6 +487,7 @@ fun McpPicker(
                                 server.commonOptions.tools.forEachIndexed { index, tool ->
                                     val exposedName = "mcp__${server.commonOptions.name}__${tool.name}"
                                     val mounted = exposedName in mountedDiffusionTools
+                                    val key = mcpToolExposureKey(server.id, tool.name)
                                     AnimatedVisibility(
                                         visible = expanded,
                                         enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
@@ -451,12 +495,31 @@ fun McpPicker(
                                         Column {
                                             ToolExposureRow(
                                                 tool = tool,
-                                                mounted = mounted,
                                                 exposure = assistant.mcpToolExposureOf(
                                                     serverId = server.id,
                                                     toolName = tool.name,
                                                     default = tool.exposure,
                                                 ),
+                                                mounted = mounted,
+                                                paused = !serverEnabled,
+                                                selectionMode = selectMode,
+                                                selected = key in selectedTools,
+                                                onClick = {
+                                                    if (selectMode) {
+                                                        selectedTools = if (key in selectedTools) selectedTools - key else selectedTools + key
+                                                        if (selectedTools.isEmpty()) exitSelection()
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (!selectMode) {
+                                                        selectMode = true
+                                                        selectedTools = setOf(key)
+                                                        // 进入多选自动展开全部服务器，方便跨服务器累加
+                                                        expandedServers = enabledServers.mapTo(HashSet()) { it.id }
+                                                    } else {
+                                                        selectedTools = selectedTools + key
+                                                    }
+                                                },
                                                 onToggleMounted = { next ->
                                                     onSetDiffusionToolMounted(exposedName, next)
                                                 },
@@ -478,6 +541,25 @@ fun McpPicker(
                 }
             }
         }
+    }
+
+    AnimatedVisibility(
+        visible = showBar,
+        enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } +
+            fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+        exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+            fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+        modifier = Modifier.align(Alignment.BottomCenter),
+    ) {
+        ExposureSelectionBar(
+            count = selectedTools.size,
+            unitLabel = "工具",
+            onStepDown = { updateSelectedTools { it.stepDown() } },
+            onStepUp = { updateSelectedTools { it.stepUp() } },
+            onSetAll = { exposure -> updateSelectedTools { exposure } },
+            onExit = { exitSelection() },
+        )
+    }
     }
 }
 
@@ -514,18 +596,40 @@ private fun ToolExposureRow(
     tool: McpTool,
     exposure: McpExposure,
     mounted: Boolean,
+    paused: Boolean,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onToggleMounted: (Boolean) -> Unit,
     onSelect: (McpExposure) -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     // 工具行不再单独成卡片：直接作为父卡片内的平铺行，父卡片向下延长
     Column(
-        modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+            )
+            .alpha(if (paused && !selectionMode) 0.55f else 1f)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (selectionMode) {
+                Checkbox(checked = selected, onCheckedChange = null)
+            }
             Text(
                 text = tool.name,
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
@@ -555,12 +659,17 @@ private fun ToolExposureRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            ExposurePill(
-                exposure = exposure,
-                onSelect = onSelect,
-                mounted = mounted,
-                onToggleMounted = onToggleMounted,
-            )
+            // 多选时状态照常显示（只读胶囊），选的时候不用猜这条现在是什么状态
+            if (selectionMode) {
+                ExposureStatePill(exposure = exposure)
+            } else {
+                ExposurePill(
+                    exposure = exposure,
+                    onSelect = onSelect,
+                    mounted = mounted,
+                    onToggleMounted = onToggleMounted,
+                )
+            }
         }
     }
 }

@@ -7,6 +7,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +51,14 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.SkillExposure
 import me.rerere.rikkahub.data.model.withSkillExposure
+import me.rerere.rikkahub.ui.components.ai.stepSelectedSkillExposures
+import me.rerere.rikkahub.ui.components.ai.setSelectedSkillExposures
+import me.rerere.rikkahub.ui.components.ai.ExposureSelectionBar
+import me.rerere.rikkahub.data.skills.groupSkillsByCategory
+import me.rerere.rikkahub.data.skills.withSkillCategoryEnabled
+import me.rerere.rikkahub.data.skills.isSkillCategoryEnabled
+import me.rerere.rikkahub.data.model.skillExposure
+import me.rerere.rikkahub.data.skills.effectiveSkillExposure
 import me.rerere.rikkahub.ui.components.ai.ExtensionSearchBar
 import me.rerere.rikkahub.ui.components.ai.ExtensionSearchMatches
 import me.rerere.rikkahub.ui.components.ai.extensionEmptyItem
@@ -100,6 +110,18 @@ fun AssistantExtensionsPage(id: String) {
 
     // 每页一个 LazyListState：header 收起的位移由页列表的滚动位置决定
     val listStates = remember { List(ExtensionTab.entries.size) { LazyListState() } }
+    // Skills 页签的分类展开状态（纯界面）
+    var expandedSkillCategories by remember { mutableStateOf(emptySet<String>()) }
+    // Skills 多选：长按进入，可跨分类累加；批量操作在底部面板
+    var skillSelectMode by remember { mutableStateOf(false) }
+    var selectedSkills by remember { mutableStateOf(emptySet<String>()) }
+    var expandedBeforeSelect by remember { mutableStateOf(emptySet<String>()) }
+
+    fun exitSkillSelection() {
+        skillSelectMode = false
+        selectedSkills = emptySet()
+        expandedSkillCategories = expandedBeforeSelect
+    }
     var headerHeightPx by remember { mutableIntStateOf(0) }
 
     fun collapseOf(state: LazyListState): Int =
@@ -172,6 +194,7 @@ fun AssistantExtensionsPage(id: String) {
                     else -> null
                 }
 
+                Box(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = listStates[page],
                     modifier = Modifier.fillMaxSize(),
@@ -179,7 +202,7 @@ fun AssistantExtensionsPage(id: String) {
                         start = 16.dp,
                         end = 16.dp,
                         top = topPadding,
-                        bottom = 8.dp,
+                        bottom = if (skillSelectMode) 200.dp else 8.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                 ) {
@@ -204,7 +227,7 @@ fun AssistantExtensionsPage(id: String) {
                                 else assistant.lorebookIds - lorebookId
                                 vm.update(assistant.copy(lorebookIds = newIds))
                             },
-                            enabledSkills = assistant.enabledSkills,
+                            skillExposureOf = { name -> assistant.effectiveSkillExposure(name, settings.skillCategories) },
                             onSkillToggle = { name, enabled ->
                                 vm.update(
                                     assistant.withSkillExposure(
@@ -290,14 +313,40 @@ fun AssistantExtensionsPage(id: String) {
                             } else {
                                 skillExtensionItems(
                                     skills = skills,
-                                    enabledSkills = assistant.enabledSkills,
-                                    onToggle = { name, enabled ->
-                                        vm.update(
-                                            assistant.withSkillExposure(
-                                                name,
-                                                if (enabled) SkillExposure.EXPOSED else SkillExposure.DISABLED,
-                                            )
-                                        )
+                                    skillExposureOf = { name -> assistant.skillExposure(name) },
+                                    skillCategories = settings.skillCategories,
+                                    categoryEnabledOf = { id -> assistant.isSkillCategoryEnabled(id) },
+                                    expandedCategories = expandedSkillCategories,
+                                    onToggleCategory = { name ->
+                                        expandedSkillCategories = if (name in expandedSkillCategories) {
+                                            expandedSkillCategories - name
+                                        } else {
+                                            expandedSkillCategories + name
+                                        }
+                                    },
+                                    onCategoryEnabledChange = { id, enabled ->
+                                        vm.update(assistant.withSkillCategoryEnabled(id, enabled))
+                                    },
+                                    onExposureChange = { name, exposure ->
+                                        vm.update(assistant.withSkillExposure(name, exposure))
+                                    },
+                                    selectionMode = skillSelectMode,
+                                    selectedSkillNames = selectedSkills,
+                                    onSkillLongPress = { name ->
+                                        if (!skillSelectMode) {
+                                            expandedBeforeSelect = expandedSkillCategories
+                                            skillSelectMode = true
+                                            selectedSkills = setOf(name)
+                                            // 进入多选自动展开全部分类，方便跨类累加
+                                            expandedSkillCategories = groupSkillsByCategory(skills, settings.skillCategories)
+                                                .map { it.name }.toSet()
+                                        } else {
+                                            selectedSkills = selectedSkills + name
+                                        }
+                                    },
+                                    onToggleSkillSelected = { name ->
+                                        selectedSkills = if (name in selectedSkills) selectedSkills - name else selectedSkills + name
+                                        if (selectedSkills.isEmpty()) exitSkillSelection()
                                     },
                                     onManage = { navController.navigate(Screen.Skills) },
                                     colors = listColors,
@@ -306,6 +355,25 @@ fun AssistantExtensionsPage(id: String) {
                         }
                     }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = skillSelectMode && selectedSkills.isNotEmpty(),
+                enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } +
+                    fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                ExposureSelectionBar(
+                    count = selectedSkills.size,
+                    unitLabel = "技能",
+                    onStepDown = { vm.update(assistant.stepSelectedSkillExposures(selectedSkills, up = false)) },
+                    onStepUp = { vm.update(assistant.stepSelectedSkillExposures(selectedSkills, up = true)) },
+                    onSetAll = { exposure -> vm.update(assistant.setSelectedSkillExposures(selectedSkills, exposure)) },
+                    onExit = { exitSkillSelection() },
+                )
+            }
             }
 
             // 唯一的一份 header：不随 pager 翻页移动，跟着当前页列表上滑收起。

@@ -1,6 +1,13 @@
 package me.rerere.rikkahub.ui.components.ai
 
 import androidx.annotation.StringRes
+import androidx.compose.ui.draw.alpha
+import androidx.compose.runtime.remember
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +27,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
+
+import androidx.compose.material3.Surface
+
+import me.rerere.rikkahub.data.model.SkillExposure
+
+import me.rerere.rikkahub.data.skills.groupSkillsByCategory
+
+
+import me.rerere.rikkahub.ui.components.ui.RotatingChevron
+
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
+
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -116,24 +137,194 @@ fun LazyListScope.lorebookExtensionItems(
     }
 }
 
-/** Skills 的勾选列表项。 */
+/**
+ * Skills 列表：按分类分组。分类（大类）只有一个开/关总闸：关掉只是暂停整个大类，
+ * 成员各自的三态原样保留（展开后变淡），再打开就恢复；大类本身没有三态。
+ * 成员仍是三态胶囊；长按成员进入多选（跨分类累加），由宿主弹出批量面板。
+ */
 fun LazyListScope.skillExtensionItems(
     skills: List<SkillMetadata>,
-    enabledSkills: Set<String>,
-    onToggle: (String, Boolean) -> Unit,
+    skillExposureOf: (String) -> SkillExposure,
+    skillCategories: List<me.rerere.rikkahub.data.skills.SkillCategory> = emptyList(),
+    categoryEnabledOf: (Uuid) -> Boolean = { true },
+    expandedCategories: Set<String>,
+    onToggleCategory: (String) -> Unit,
+    onCategoryEnabledChange: (Uuid, Boolean) -> Unit = { _, _ -> },
+    onExposureChange: (String, SkillExposure) -> Unit,
+    selectionMode: Boolean = false,
+    selectedSkillNames: Set<String> = emptySet(),
+    onSkillLongPress: (String) -> Unit = {},
+    onToggleSkillSelected: (String) -> Unit = {},
     onManage: (() -> Unit)?,
     colors: ListItemColors,
 ) {
-    extensionSegment(items = skills, onManage = onManage, key = { it.skillDir.absolutePath }) { skill, shapes ->
-        // 面向 AI 的技能入口只有 use_skill 一个工具；每个技能只决定是否进入它的可用列表
-        ExtensionListItem(
-            title = skill.name,
-            description = skill.description,
-            checked = skill.name in enabledSkills,
-            onCheckedChange = { checked -> onToggle(skill.name, checked) },
-            shapes = shapes,
-            colors = colors,
-        )
+    val groups = groupSkillsByCategory(skills, skillCategories)
+    groups.forEach { group ->
+        val enabled = categoryEnabledOf(group.id)
+        item(key = "skill-category-${group.name}") {
+            Box(Modifier.animateItem()) {
+                SkillCategoryHeader(
+                    name = group.name,
+                    count = group.skills.size,
+                    enabled = enabled,
+                    selectedCount = if (selectionMode) group.skills.count { it.name in selectedSkillNames } else 0,
+                    expanded = group.name in expandedCategories,
+                    onClick = { onToggleCategory(group.name) },
+                    onEnabledChange = { onCategoryEnabledChange(group.id, it) },
+                )
+            }
+        }
+        if (group.name in expandedCategories) {
+            items(
+                items = group.skills,
+                key = { skill -> skill.skillDir.absolutePath },
+            ) { skill ->
+                Box(Modifier.animateItem()) {
+                    SkillExposureListItem(
+                        title = skill.name,
+                        description = skill.description,
+                        exposure = skillExposureOf(skill.name),
+                        paused = !enabled,
+                        selectionMode = selectionMode,
+                        selected = skill.name in selectedSkillNames,
+                        onClick = { if (selectionMode) onToggleSkillSelected(skill.name) },
+                        onLongPress = { onSkillLongPress(skill.name) },
+                        onExposureChange = { onExposureChange(skill.name, it) },
+                        colors = colors,
+                    )
+                }
+            }
+        }
+    }
+    if (onManage != null) {
+        item(key = "extension-manage") {
+            ManageButton(onClick = onManage)
+        }
+    }
+}
+
+/**
+ * 分类表头：分类名 + 数量 + 总闸开关 + 展开箭头（整行点击展开）。
+ * 关掉后数量行显示「已暂停」，成员胶囊仍显示各自的三态（变淡）。
+ */
+@Composable
+private fun SkillCategoryHeader(
+    name: String,
+    count: Int,
+    enabled: Boolean,
+    selectedCount: Int,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    onEnabledChange: (Boolean) -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceBright,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(text = name, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = buildString {
+                        append("$count 个技能")
+                        if (!enabled) append(" · 已暂停")
+                        if (selectedCount > 0) append(" · 已选 $selectedCount")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = enabled, onCheckedChange = onEnabledChange)
+            RotatingChevron(expanded = expanded, size = 16.dp)
+        }
+    }
+}
+
+/**
+ * 技能行：整行可点（多选模式下切换选中）、长按进入多选；右侧是三态胶囊。
+ * 大类暂停时整行变淡（胶囊仍显示自己的三态），多选模式下换成复选框。
+ */
+@Composable
+private fun SkillExposureListItem(
+    title: String,
+    description: String,
+    exposure: SkillExposure,
+    paused: Boolean,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+    onExposureChange: (SkillExposure) -> Unit,
+    colors: ListItemColors,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        colors.containerColor
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (paused && !selectionMode) 0.55f else 1f)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
+                onLongClick = onLongPress,
+            ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (selectionMode) {
+                Checkbox(checked = selected, onCheckedChange = null)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (selected) {
+                        contentColor.copy(alpha = 0.8f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // 多选时状态照常显示（只读胶囊），选的时候不用猜这条现在是什么状态
+            if (selectionMode) {
+                ExposureStatePill(exposure = exposure.asMcpExposure())
+            } else {
+                ExposurePill(
+                    exposure = exposure.asMcpExposure(),
+                    onSelect = { onExposureChange(it.asSkillExposure()) },
+                )
+            }
+        }
     }
 }
 
@@ -258,7 +449,7 @@ fun LazyListScope.extensionSearchResultItems(
     onModeInjectionToggle: (Uuid, Boolean) -> Unit,
     lorebookSelected: Set<Uuid>,
     onLorebookToggle: (Uuid, Boolean) -> Unit,
-    enabledSkills: Set<String>,
+    skillExposureOf: (String) -> SkillExposure,
     onSkillToggle: (String, Boolean) -> Unit,
     colors: ListItemColors,
 ) {
@@ -323,7 +514,7 @@ fun LazyListScope.extensionSearchResultItems(
         ExtensionListItem(
             title = skill.name,
             description = skill.description,
-            checked = skill.name in enabledSkills,
+            checked = skillExposureOf(skill.name) == SkillExposure.EXPOSED,
             onCheckedChange = { onSkillToggle(skill.name, it) },
             shapes = shapes,
             colors = colors,

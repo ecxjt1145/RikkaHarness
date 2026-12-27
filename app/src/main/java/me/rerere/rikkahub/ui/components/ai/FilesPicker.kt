@@ -78,6 +78,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.checkpointEntries
 import me.rerere.rikkahub.data.model.effectiveDiffusionPresetIds
+import me.rerere.rikkahub.data.skills.effectiveExposedSkillNames
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
@@ -322,7 +323,7 @@ internal fun FilesPicker(
                         assistant.quickMessageIds.size +
                             assistant.modeInjectionIds.size +
                             assistant.lorebookIds.size +
-                            assistant.enabledSkills.size
+                            assistant.effectiveExposedSkillNames(settings.skillCategories).size
                     SegmentedListItem(
                         onClick = { page = FilesPickerPage.EXTENSIONS },
                         shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),

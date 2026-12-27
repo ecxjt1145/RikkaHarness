@@ -132,6 +132,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingSessionPoolPage
 import me.rerere.rikkahub.ui.pages.setting.SettingDiffusionModePage
 import me.rerere.rikkahub.ui.pages.setting.DiffusionPresetEditorPage
 import me.rerere.rikkahub.ui.pages.setting.DiffusionCategoryEditorPage
+import me.rerere.rikkahub.ui.pages.setting.SkillCategoryEditorPage
 import me.rerere.rikkahub.ui.pages.setting.SettingModelPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPage
 import me.rerere.rikkahub.ui.pages.setting.SettingProviderDetailPage
@@ -558,6 +559,10 @@ class RouteActivity : ComponentActivity() {
                                 DiffusionCategoryEditorPage(categoryId = key.categoryId)
                             }
 
+                            entry<Screen.SkillCategoryEditor> { key ->
+                                SkillCategoryEditorPage(categoryId = key.categoryId)
+                            }
+
                             entry<Screen.AnonymousSessions> { key ->
                                 AnonymousSessionsPage(hostId = key.hostId)
                             }
@@ -836,6 +841,10 @@ sealed interface Screen : NavKey {
     /** 自定义扩散分类编辑页；categoryId 为 "new" 或分类的 UUID 字符串。 */
     @Serializable
     data class DiffusionCategoryEditor(val categoryId: String) : Screen
+
+    /** 用户自定义 Skills 分类编辑页；categoryId 为 "new" 或分类的 UUID 字符串。 */
+    @Serializable
+    data class SkillCategoryEditor(val categoryId: String) : Screen
 
     @Serializable
     data class AnonymousSessions(val hostId: String) : Screen

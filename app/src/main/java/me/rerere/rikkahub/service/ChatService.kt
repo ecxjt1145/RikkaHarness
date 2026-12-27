@@ -637,6 +637,9 @@ class ChatService(
                 hiddenLocalTools = emptyList(),
                 enabledSkills = resolved.skills,
                 hiddenSkills = emptySet(),
+                // 解析出的技能列表就是子会话的全部技能：不继承宿主的分类三态和显式关闭
+                disabledSkills = emptySet(),
+                disabledSkillCategories = emptySet(),
                 systemPromptOverride = resolved.systemPrompt,
                 temperatureOverride = resolved.temperature,
                 topPOverride = resolved.topP,

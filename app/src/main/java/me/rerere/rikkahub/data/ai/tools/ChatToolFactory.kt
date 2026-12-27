@@ -36,6 +36,7 @@ import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.SkillExposure
 import me.rerere.rikkahub.data.model.localToolExposure
 import me.rerere.rikkahub.data.model.mcpToolExposureKey
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -43,6 +44,7 @@ import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.skills.SkillManager
+import me.rerere.rikkahub.data.skills.effectiveSkillExposure
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.workspace.WorkspaceShellStatus
 import java.io.File
@@ -150,8 +152,11 @@ class ChatToolFactory(
                 )
             }
             .associateBy { it.name }
-        val hiddenSkills = skillManager.listSkills()
-            .filter { it.name in assistant.hiddenSkills - assistant.enabledSkills }
+        val allSkills = skillManager.listSkills()
+        // 生效三态：技能显式设置优先，否则继承分类默认值（同 mcpToolExposureOf）
+        val hiddenSkills = allSkills.filter {
+            assistant.effectiveSkillExposure(it.name, settings.skillCategories) == SkillExposure.HIDDEN
+        }
         return buildList {
             val summaries = settings.diffusionCatalogSummaries
             // 子代理处于「扩散」态时，作为一条整体条目出现
@@ -222,7 +227,7 @@ class ChatToolFactory(
             }
             // use_skill 处于「扩散」态：作为目录里的一条本地工具条目，挂载后才注册
             if (assistant.skillToolExposure == McpExposure.HIDDEN &&
-                (assistant.enabledSkills.isNotEmpty() || assistant.hiddenSkills.isNotEmpty())
+                allSkills.any { assistant.effectiveSkillExposure(it.name, settings.skillCategories) != SkillExposure.DISABLED }
             ) {
                 val entryId = catalogEntryId("local", USE_SKILL_TOOL_NAME)
                 add(
@@ -262,6 +267,7 @@ class ChatToolFactory(
      * 范围内；全部关闭的分类不应该再出现在给模型看的目录文字里。
      */
     fun exposedRefs(
+        settings: Settings,
         assistant: Assistant,
         conversationId: Uuid,
         isAnonymous: Boolean,
@@ -285,7 +291,10 @@ class ChatToolFactory(
             add(DiffusionEntryRef("local", HISTORY_SEARCH_TOOL_NAME, HISTORY_SEARCH_TOOL_NAME))
         }
         if (assistant.skillToolExposure == McpExposure.EXPOSED) {
-            assistant.enabledSkills.forEach { name -> add(DiffusionEntryRef("skill", name, "skill:$name")) }
+            // 含被分类默认值带成开放的技能
+            skillManager.listSkills()
+                .filter { assistant.effectiveSkillExposure(it.name, settings.skillCategories) == SkillExposure.EXPOSED }
+                .forEach { skill -> add(DiffusionEntryRef("skill", skill.name, "skill:${skill.name}")) }
         }
     }
 
@@ -336,8 +345,14 @@ class ChatToolFactory(
                 )
             }
             .associateBy { it.name }
-        private val hiddenSkills = skillManager.listSkills()
-            .filter { it.name in assistant.hiddenSkills - assistant.enabledSkills }
+        private val allSkills = skillManager.listSkills()
+        private val hiddenSkills = allSkills.filter {
+            assistant.effectiveSkillExposure(it.name, settings.skillCategories) == SkillExposure.HIDDEN
+        }
+        // 开放态的技能名（含被分类默认值带成开放的），直接进 use_skill 的可用列表
+        private val exposedSkillSet: Set<String> = allSkills
+            .filter { assistant.effectiveSkillExposure(it.name, settings.skillCategories) == SkillExposure.EXPOSED }
+            .mapTo(LinkedHashSet()) { it.name }
         // 历史渗透：读当前会话被压缩截断的消息；会话状态实时取，压缩刚发生后就能搜到
         private val historySearch: Tool by lazy { createHistorySearchTool(conversationMessages) }
 
@@ -377,6 +392,7 @@ class ChatToolFactory(
 
         private val exposedRefsSnapshot: List<DiffusionEntryRef> by lazy {
             this@ChatToolFactory.exposedRefs(
+                settings = settings,
                 assistant = assistant,
                 conversationId = conversationId,
                 isAnonymous = isAnonymous,
@@ -562,6 +578,7 @@ class ChatToolFactory(
                 .filter { name -> hiddenSkills.any { it.name == name } }
                 .toSet()
 
+        internal fun exposedSkillNames(): Set<String> = exposedSkillSet
         internal fun assistant(): Assistant = assistant
         internal fun isAnonymous(): Boolean = isAnonymous
         internal fun conversationId(): Uuid = conversationId
@@ -610,7 +627,7 @@ class ChatToolFactory(
             }
             addAll(workspaceTools)
 
-            val skillNames = assistant.enabledSkills + session.mountedSkillNames()
+            val skillNames = session.exposedSkillNames() + session.mountedSkillNames()
             val skillToolActive = when (assistant.skillToolExposure) {
                 McpExposure.EXPOSED -> true
                 McpExposure.HIDDEN -> USE_SKILL_TOOL_NAME in mountedNames

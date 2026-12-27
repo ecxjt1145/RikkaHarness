@@ -27,7 +27,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.saveUploadFromBytes
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.mcpServerExposure
+import me.rerere.rikkahub.data.model.mcpServerEnabled
 import me.rerere.rikkahub.data.model.mcpToolExposureOf
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.utils.JsonInstant
@@ -126,8 +126,9 @@ class McpManager(
     /**
      * 所有绑定到当前助手的 MCP 工具，包括隐藏工具。
      *
-     * [McpBoundTool.hiddenFromAi] 为 true 的条目不会进入常规工具列表，但可以被
-     * “扩散模式”查询并调用。
+     * 服务器只分开/关（[Assistant.mcpServerEnabled]）：关掉整个服务器就是暂停，里面工具的三态都不动；
+     * 打开时每个工具按自己的三态生效。[McpBoundTool.hiddenFromAi] 为 true 的条目不会进入常规工具列表，
+     * 但可以被“扩散模式”查询并调用。
      */
     fun getBoundTools(assistant: Assistant): List<McpBoundTool> {
         val settings = settingsStore.settingsFlow.value
@@ -135,10 +136,9 @@ class McpManager(
             .filter {
                 it.commonOptions.enable &&
                     it.commonOptions.name.isNotBlank() &&
-                    assistant.mcpServerExposure(it.id) != McpExposure.DISABLED
+                    assistant.mcpServerEnabled(it.id)
             }
             .flatMap { server ->
-                val serverHidden = assistant.mcpServerExposure(server.id) == McpExposure.HIDDEN
                 server.commonOptions.tools.mapNotNull { tool ->
                     val exposure = assistant.mcpToolExposureOf(server.id, tool.name, tool.exposure)
                     if (exposure == McpExposure.DISABLED) {
@@ -148,7 +148,7 @@ class McpManager(
                             serverId = server.id,
                             serverName = server.commonOptions.name,
                             tool = tool.withExposure(exposure),
-                            serverHidden = serverHidden,
+                            serverHidden = false,
                         )
                     }
                 }

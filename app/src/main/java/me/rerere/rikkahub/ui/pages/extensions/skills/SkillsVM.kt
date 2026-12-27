@@ -6,10 +6,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.skills.SkillCategory
 import me.rerere.rikkahub.data.files.FileUtils
 import me.rerere.rikkahub.data.skills.InvalidSkillDir
 import me.rerere.rikkahub.data.skills.SkillManager
@@ -27,9 +33,15 @@ import kotlin.collections.iterator
 class SkillsVM(
     private val context: Application,
     private val skillManager: SkillManager,
+    private val settingsStore: SettingsStore,
 ) : ViewModel() {
     private val _skills = MutableStateFlow<List<SkillMetadata>>(emptyList())
     val skills = _skills.asStateFlow()
+
+    /** 用户自定义的 Skills 分类（分组与成员；三态存在每个助手上），改完保存后 Settings 一更新这里就跟着变。 */
+    val skillCategories: StateFlow<List<SkillCategory>> = settingsStore.settingsFlow
+        .map { it.skillCategories }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _invalidSkillDirs = MutableStateFlow<List<InvalidSkillDir>>(emptyList())
     val invalidSkillDirs = _invalidSkillDirs.asStateFlow()
@@ -90,6 +102,15 @@ class SkillsVM(
                 } else {
                     importSkillMarkdown(bytes)
                 }
+                // 导入后自动归到一个以来源命名的分类里，避免全部掉进「未分类」。
+                // 包名缺失太小众（比如文件就叫 SKILL.md）时改用技能自己的名字。
+                val fileBaseName = fileName.substringBeforeLast('.').trim()
+                val categoryName = if (fileBaseName.isBlank() || fileBaseName.equals("SKILL", ignoreCase = true)) {
+                    importedNames.singleOrNull().orEmpty()
+                } else {
+                    fileBaseName
+                }
+                autoCategorizeImportedSkills(importedNames, categoryName)
 
                 refreshSkills()
                 withContext(Dispatchers.Main) {
@@ -171,6 +192,7 @@ class SkillsVM(
                     return@launch
                 }
 
+                autoCategorizeImportedSkills(listOf(name), info.repo)
                 refreshSkills()
                 withContext(Dispatchers.Main) { onResult(true, name) }
             } catch (e: Exception) {
@@ -182,6 +204,32 @@ class SkillsVM(
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * 导入后自动归到一个分类：分类名取来源名（压缩包/文件去掉扩展名，GitHub 用仓库名），
+     * 已有同名分类就把成员并进去，成员按导入顺序去重。单技能导入同样会建分类。
+     */
+    private suspend fun autoCategorizeImportedSkills(importedNames: List<String>, sourceName: String) {
+        val members = importedNames.distinct()
+        if (members.isEmpty()) return
+        val categoryName = sourceName.trim().ifBlank { "导入的技能" }
+        settingsStore.update { settings ->
+            val existing = settings.skillCategories.firstOrNull { it.name.equals(categoryName, ignoreCase = true) }
+            settings.copy(
+                skillCategories = if (existing != null) {
+                    settings.skillCategories.map { category ->
+                        if (category.id == existing.id) {
+                            category.copy(members = (category.members + members).distinct())
+                        } else {
+                            category
+                        }
+                    }
+                } else {
+                    settings.skillCategories + SkillCategory(name = categoryName, members = members)
+                }
+            )
         }
     }
 

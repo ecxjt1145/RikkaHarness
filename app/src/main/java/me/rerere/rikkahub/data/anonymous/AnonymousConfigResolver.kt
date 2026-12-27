@@ -60,6 +60,7 @@ fun resolveAnonymousConfig(
             hostConversationId = host.id,
             assistant = assistant,
             fallbackModelId = settings.chatModelId,
+            skillCategories = settings.skillCategories,
         )
 
     if (selection.hasAny && !config.aiCustomizationEnabled) {

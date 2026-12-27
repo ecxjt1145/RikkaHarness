@@ -8,6 +8,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +56,14 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.SkillExposure
 import me.rerere.rikkahub.data.model.withSkillExposure
+import me.rerere.rikkahub.ui.components.ai.stepSelectedSkillExposures
+import me.rerere.rikkahub.ui.components.ai.setSelectedSkillExposures
+import me.rerere.rikkahub.ui.components.ai.ExposureSelectionBar
+import me.rerere.rikkahub.data.skills.groupSkillsByCategory
+import me.rerere.rikkahub.data.skills.withSkillCategoryEnabled
+import me.rerere.rikkahub.data.skills.isSkillCategoryEnabled
+import me.rerere.rikkahub.data.model.skillExposure
+import me.rerere.rikkahub.data.skills.effectiveSkillExposure
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.ui.components.ai.DiffusionPresetPickerSheet
@@ -180,6 +190,18 @@ fun ExtensionSelector(
             val tab = ExtensionTab.entries[page]
             val itemColors = ListItemDefaults.segmentedColors()
             var showPresetPicker by remember { mutableStateOf(false) }
+            // Skills 页签的分类展开状态（纯界面）
+            var expandedSkillCategories by remember { mutableStateOf(emptySet<String>()) }
+            // Skills 多选：长按进入，可跨分类累加；批量操作在底部面板
+            var skillSelectMode by remember { mutableStateOf(false) }
+            var selectedSkills by remember { mutableStateOf(emptySet<String>()) }
+            var expandedBeforeSelect by remember { mutableStateOf(emptySet<String>()) }
+
+            fun exitSkillSelection() {
+                skillSelectMode = false
+                selectedSkills = emptySet()
+                expandedSkillCategories = expandedBeforeSelect
+            }
 
             // stringResource 不能进 LazyColumn 的 content lambda，空状态文案先在这里取好
             val emptyMessage = when (tab) {
@@ -200,10 +222,14 @@ fun ExtensionSelector(
                 ExtensionTab.TOOLS -> null
             }
 
+            Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 state = listStates[page],
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = topPadding, bottom = 16.dp),
+                contentPadding = PaddingValues(
+                    top = topPadding,
+                    bottom = if (tab == ExtensionTab.SKILLS && skillSelectMode) 200.dp else 16.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
                 if (searching) {
@@ -224,7 +250,7 @@ fun ExtensionSelector(
                             val newIds = if (checked) assistant.lorebookIds + id else assistant.lorebookIds - id
                             onUpdate(assistant.copy(lorebookIds = newIds))
                         },
-                        enabledSkills = assistant.enabledSkills,
+                        skillExposureOf = { name -> assistant.effectiveSkillExposure(name, settings.skillCategories) },
                         onSkillToggle = { name, enabled ->
                             onUpdate(
                                 assistant.withSkillExposure(
@@ -317,14 +343,40 @@ fun ExtensionSelector(
                             } else {
                                 skillExtensionItems(
                                     skills = skills,
-                                    enabledSkills = assistant.enabledSkills,
-                                    onToggle = { name, enabled ->
-                                        onUpdate(
-                                            assistant.withSkillExposure(
-                                                name,
-                                                if (enabled) SkillExposure.EXPOSED else SkillExposure.DISABLED,
-                                            )
-                                        )
+                                    skillExposureOf = { name -> assistant.skillExposure(name) },
+                                    skillCategories = settings.skillCategories,
+                                    categoryEnabledOf = { id -> assistant.isSkillCategoryEnabled(id) },
+                                    expandedCategories = expandedSkillCategories,
+                                    onToggleCategory = { name ->
+                                        expandedSkillCategories = if (name in expandedSkillCategories) {
+                                            expandedSkillCategories - name
+                                        } else {
+                                            expandedSkillCategories + name
+                                        }
+                                    },
+                                    onCategoryEnabledChange = { id, enabled ->
+                                        onUpdate(assistant.withSkillCategoryEnabled(id, enabled))
+                                    },
+                                    onExposureChange = { name, exposure ->
+                                        onUpdate(assistant.withSkillExposure(name, exposure))
+                                    },
+                                    selectionMode = skillSelectMode,
+                                    selectedSkillNames = selectedSkills,
+                                    onSkillLongPress = { name ->
+                                        if (!skillSelectMode) {
+                                            expandedBeforeSelect = expandedSkillCategories
+                                            skillSelectMode = true
+                                            selectedSkills = setOf(name)
+                                            // 进入多选自动展开全部分类，方便跨类累加
+                                            expandedSkillCategories = groupSkillsByCategory(skills, settings.skillCategories)
+                                                .map { it.name }.toSet()
+                                        } else {
+                                            selectedSkills = selectedSkills + name
+                                        }
+                                    },
+                                    onToggleSkillSelected = { name ->
+                                        selectedSkills = if (name in selectedSkills) selectedSkills - name else selectedSkills + name
+                                        if (selectedSkills.isEmpty()) exitSkillSelection()
                                     },
                                     onManage = onNavigateToSkills,
                                     colors = itemColors,
@@ -347,6 +399,25 @@ fun ExtensionSelector(
                         }
                     }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = tab == ExtensionTab.SKILLS && skillSelectMode && selectedSkills.isNotEmpty(),
+                enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } +
+                    fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                ExposureSelectionBar(
+                    count = selectedSkills.size,
+                    unitLabel = "技能",
+                    onStepDown = { onUpdate(assistant.stepSelectedSkillExposures(selectedSkills, up = false)) },
+                    onStepUp = { onUpdate(assistant.stepSelectedSkillExposures(selectedSkills, up = true)) },
+                    onSetAll = { exposure -> onUpdate(assistant.setSelectedSkillExposures(selectedSkills, exposure)) },
+                    onExit = { exitSkillSelection() },
+                )
+            }
             }
 
             if (showPresetPicker) {

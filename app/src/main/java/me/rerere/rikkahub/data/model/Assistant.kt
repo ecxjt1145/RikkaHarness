@@ -57,6 +57,11 @@ data class Assistant(
     val lorebookIds: Set<Uuid> = emptySet(), // 关联的 Lorebook ID
     val enabledSkills: Set<String> = emptySet(), // 对 AI 常规暴露的 skill 名称
     val hiddenSkills: Set<String> = emptySet(), // 仅扩散模式可查询的 skill 名称
+    // 明确关闭的 skill 名称（三态齐全才能一眼看出「这条被单独设过关」）
+    val disabledSkills: Set<String> = emptySet(),
+    // 技能大类（分类）的总闸：被关掉的分类 id（字符串，含「未分类」的虚拟 id）。
+    // 关掉只是暂停整个大类，成员自己的三态都不动；大类本身没有三态。
+    val disabledSkillCategories: Set<String> = emptySet(),
     /**
      * use_skill 工具的三态。
      *
@@ -79,23 +84,18 @@ enum class SkillExposure {
 
 fun mcpToolExposureKey(serverId: Uuid, toolName: String): String = "$serverId/$toolName"
 
-fun Assistant.mcpServerExposure(serverId: Uuid): McpExposure = when {
-    serverId in mcpServers -> McpExposure.EXPOSED
-    serverId in hiddenMcpServers -> McpExposure.HIDDEN
-    else -> McpExposure.DISABLED
-}
+/**
+ * MCP 服务器在这个助手上是否打开（大类总闸）。
+ *
+ * 打开时服务器里的工具按各自三态生效；关掉只是暂停：不暴露、不进扩散目录，工具的三态都不动。
+ * [hiddenMcpServers] 是旧数据「服务器隐藏」，读的时候按打开处理（归一化时会被迁移掉）。
+ */
+fun Assistant.mcpServerEnabled(serverId: Uuid): Boolean =
+    serverId in mcpServers || serverId in hiddenMcpServers
 
-fun Assistant.withMcpServerExposure(serverId: Uuid, exposure: McpExposure): Assistant = copy(
-    mcpServers = if (exposure == McpExposure.EXPOSED) {
-        if (serverId in mcpServers) mcpServers else mcpServers + serverId
-    } else {
-        mcpServers - serverId
-    },
-    hiddenMcpServers = if (exposure == McpExposure.HIDDEN) {
-        if (serverId in hiddenMcpServers) hiddenMcpServers else hiddenMcpServers + serverId
-    } else {
-        hiddenMcpServers - serverId
-    },
+fun Assistant.withMcpServerEnabled(serverId: Uuid, enabled: Boolean): Assistant = copy(
+    mcpServers = if (enabled) mcpServers + serverId else mcpServers - serverId,
+    hiddenMcpServers = hiddenMcpServers - serverId,
 )
 
 fun Assistant.mcpToolExposureOf(
@@ -150,6 +150,7 @@ fun Assistant.skillExposure(name: String): SkillExposure = when {
 fun Assistant.withSkillExposure(name: String, exposure: SkillExposure): Assistant = copy(
     enabledSkills = if (exposure == SkillExposure.EXPOSED) enabledSkills + name else enabledSkills - name,
     hiddenSkills = if (exposure == SkillExposure.HIDDEN) hiddenSkills + name else hiddenSkills - name,
+    disabledSkills = if (exposure == SkillExposure.DISABLED) disabledSkills + name else disabledSkills - name,
 )
 
 @Serializable

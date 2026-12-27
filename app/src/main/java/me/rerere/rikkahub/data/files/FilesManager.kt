@@ -102,16 +102,24 @@ class FilesManager(
     fun getFile(entity: ManagedFileEntity): File =
         File(context.filesDir, entity.relativePath)
 
-    fun createChatFilesByContents(uris: List<Uri>): List<Uri> {
-        val newUris = mutableListOf<Uri>()
+    /**
+     * 把 [uris] 逐个复制到 upload/ 并登记，结果和输入一一对应、顺序不变：
+     * 返回列表第 i 项就是 [uris] 第 i 项的结果，读取或拷贝失败时 [ImportedChatFile.localUri] 为 null。
+     *
+     * 调用方要按 mime 给每条归档（图片/视频/文档…）时必须用这个函数而不是
+     * [createChatFilesByContents]：后者会丢掉失败项，拿它的下标去对原列表会错位。
+     * 每条登记进 managed_files 的 createdAt 按输入顺序递增（同一毫秒内也不乱序）。
+     */
+    fun importChatFiles(uris: List<Uri>): List<ImportedChatFile> {
         val dir = context.filesDir.resolve(FileFolders.UPLOAD)
         if (!dir.exists()) {
             dir.mkdirs()
         }
-        uris.forEach { uri ->
-            runCatching {
-                val sourceName = getFileNameFromUri(uri) ?: uri.lastPathSegment ?: "file"
-                val sourceMime = getFileMimeType(uri)
+        val baseTime = System.currentTimeMillis()
+        return uris.mapIndexed { index, uri ->
+            val sourceName = getFileNameFromUri(uri) ?: uri.lastPathSegment ?: "file"
+            val sourceMime = getFileMimeType(uri)
+            val localUri = runCatching {
                 val fileName = buildUuidFileName(displayName = sourceName, mimeType = sourceMime)
                 val file = dir.resolve(fileName)
                 if (!file.exists()) {
@@ -129,20 +137,29 @@ class FilesManager(
                     folder = FileFolders.UPLOAD,
                     file = file,
                     displayName = sourceName,
-                    mimeType = guessedMime
+                    mimeType = guessedMime,
+                    createdAt = baseTime + index,
                 )
-                newUris.add(file.toUri())
+                file.toUri()
             }.onFailure {
                 it.printStackTrace()
-                Log.e(TAG, "createChatFilesByContents: Failed to save file from $uri", it)
+                Log.e(TAG, "importChatFiles: Failed to save file from $uri", it)
                 Logging.log(
                     TAG,
-                    "createChatFilesByContents: Failed to save file from $uri ${it.message} | ${it.stackTraceToString()}"
+                    "importChatFiles: Failed to save file from $uri ${it.message} | ${it.stackTraceToString()}"
                 )
-            }
+            }.getOrNull()
+            ImportedChatFile(
+                sourceUri = uri,
+                displayName = sourceName,
+                mimeType = sourceMime ?: "application/octet-stream",
+                localUri = localUri,
+            )
         }
-        return newUris
     }
+
+    fun createChatFilesByContents(uris: List<Uri>): List<Uri> =
+        importChatFiles(uris).mapNotNull { it.localUri }
 
     fun createChatFilesByByteArrays(
         byteArrays: List<ByteArray>,
@@ -154,7 +171,8 @@ class FilesManager(
         if (!dir.exists()) {
             dir.mkdirs()
         }
-        byteArrays.forEach { byteArray ->
+        val baseTime = System.currentTimeMillis()
+        byteArrays.forEachIndexed { index, byteArray ->
             val fileName = buildUuidFileName(displayName = displayName, mimeType = mimeType)
             val file = dir.resolve(fileName)
             if (!file.exists()) {
@@ -168,7 +186,8 @@ class FilesManager(
                 folder = FileFolders.UPLOAD,
                 file = file,
                 displayName = displayName,
-                mimeType = mimeType
+                mimeType = mimeType,
+                createdAt = baseTime + index,
             )
             newUris.add(newUri)
         }
@@ -463,7 +482,13 @@ class FilesManager(
         )
     }
 
-    private fun trackManagedFile(folder: String, file: File, displayName: String, mimeType: String) {
+    private fun trackManagedFile(
+        folder: String,
+        file: File,
+        displayName: String,
+        mimeType: String,
+        createdAt: Long = System.currentTimeMillis(),
+    ) {
         val relativePath = buildRelativePath(folder, file)
         appScope.launch(Dispatchers.IO) {
             runCatching {
@@ -471,7 +496,6 @@ class FilesManager(
                 if (existing != null) {
                     return@runCatching
                 }
-                val now = System.currentTimeMillis()
                 repository.insert(
                     ManagedFileEntity(
                         folder = folder,
@@ -479,8 +503,8 @@ class FilesManager(
                         displayName = displayName,
                         mimeType = mimeType,
                         sizeBytes = file.length(),
-                        createdAt = now,
-                        updatedAt = now,
+                        createdAt = createdAt,
+                        updatedAt = createdAt,
                     )
                 )
             }.onFailure {
@@ -508,6 +532,14 @@ class FilesManager(
     private fun guessMimeType(file: File, fileName: String): String =
         FileUtils.guessMimeType(file, fileName)
 }
+
+/** [FilesManager.importChatFiles] 一条源 uri 的导入结果；[localUri] 为 null 表示这一条失败。 */
+data class ImportedChatFile(
+    val sourceUri: Uri,
+    val displayName: String,
+    val mimeType: String,
+    val localUri: Uri?,
+)
 
 data class SyncResult(
     val inserted: Int,

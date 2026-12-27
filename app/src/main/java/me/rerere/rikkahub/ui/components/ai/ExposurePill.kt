@@ -76,6 +76,8 @@ internal fun ExposurePill(
     modifier: Modifier = Modifier,
     mounted: Boolean = false,
     onToggleMounted: ((Boolean) -> Unit)? = null,
+    /** 分类表头的汇总不一致时没有单一状态：显示「混合」，菜单里也不预选任何一档。 */
+    mixed: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
@@ -89,12 +91,20 @@ internal fun ExposurePill(
     )
     // 关闭 / 扩散 / 开放 之间切换时用主题运动曲线做颜色和文字的过渡，避免硬切
     val containerColor by animateColorAsState(
-        targetValue = exposureContainerColor(exposure),
+        targetValue = if (mixed) {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        } else {
+            exposureContainerColor(exposure)
+        },
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "toolPillContainerColor",
     )
     val contentColor by animateColorAsState(
-        targetValue = exposureContentColor(exposure),
+        targetValue = if (mixed) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            exposureContentColor(exposure)
+        },
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "toolPillContentColor",
     )
@@ -134,11 +144,12 @@ internal fun ExposurePill(
                     .background(contentColor),
             )
             AnimatedContent(
-                targetState = exposure,
+                // mixed 不是三态之一：targetState 用 null 表示，标签显示「混合」
+                targetState = if (mixed) null else exposure,
                 transitionSpec = {
                     // 菜单顺序是 关闭 → 扩散 → 开放（从上往下）：往后一档从下方滑上来，
                     // 退回上一档从上方滑下去，方向和用户在菜单里的移动一致
-                    val up = targetState.ordinal > initialState.ordinal
+                    val up = (targetState?.ordinal ?: -1) > (initialState?.ordinal ?: -1)
                     val enter = slideInVertically(labelInSpec) { half -> if (up) half else -half } +
                         fadeIn(labelFadeInSpec)
                     val exit = slideOutVertically(labelOutSpec) { half -> if (up) -half else half } +
@@ -148,7 +159,7 @@ internal fun ExposurePill(
                 label = "toolPillLabel",
             ) { state ->
                 Text(
-                    text = exposureLabel(state),
+                    text = state?.let { exposureLabel(it) } ?: "混合",
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -192,7 +203,7 @@ internal fun ExposurePill(
                         )
                     },
                     trailingIcon = {
-                        if (exposure == value) {
+                        if (!mixed && exposure == value) {
                             Icon(
                                 imageVector = HugeIcons.Check,
                                 contentDescription = null,
@@ -270,4 +281,44 @@ internal fun exposureContentColor(value: McpExposure): Color = when (value) {
     McpExposure.DISABLED -> MaterialTheme.colorScheme.onSurfaceVariant
     McpExposure.HIDDEN -> MaterialTheme.colorScheme.onTertiaryContainer
     McpExposure.EXPOSED -> MaterialTheme.colorScheme.onPrimaryContainer
+}
+
+
+/**
+ * 只读的状态胶囊（多选模式下显示）：和 [ExposurePill] 同款外观，但不可点、没有箭头。
+ * 多选时不隐藏右侧状态 —— 选的时候要能看见每条现在是什么状态。
+ */
+@Composable
+internal fun ExposureStatePill(
+    exposure: McpExposure,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor = exposureContainerColor(exposure)
+    val contentColor = exposureContentColor(exposure)
+    Row(
+        modifier = modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(containerColor)
+            .border(1.dp, contentColor.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(contentColor),
+        )
+        Text(
+            text = exposureLabel(exposure),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = contentColor,
+            maxLines = 1,
+        )
+    }
 }

@@ -98,7 +98,7 @@ fun LazyListScope.toolCatalogItems(
                         tightenTop = row.tightenTop,
                         expanded = entry.id in expandedEntries,
                         current = exposureOf(entry),
-                        options = if (allowHidden && entry.canInherit) {
+                        options = if (allowHidden && entry.supportsHidden) {
                             McpExposure.entries.toList()
                         } else {
                             listOf(McpExposure.EXPOSED, McpExposure.DISABLED)

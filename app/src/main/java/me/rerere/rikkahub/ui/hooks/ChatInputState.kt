@@ -169,6 +169,12 @@ class ChatInputState {
         messageContent = newMessage
     }
 
+    /** 把一批混合类型的部件按给定顺序追加到输入区末尾（文本不在这里，走 textContent）。 */
+    fun addContents(parts: List<UIMessagePart>) {
+        if (parts.isEmpty()) return
+        messageContent = messageContent + parts
+    }
+
     /**
      * 仅删除当前输入组件临时新增的本地文件。
      * 编辑历史消息时，原有附件不在这里删除，由会话层统一做差异清理。

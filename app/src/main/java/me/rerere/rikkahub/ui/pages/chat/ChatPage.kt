@@ -183,23 +183,22 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
     // 初始化输入状态（处理传入的 files 和 text 参数）
     LaunchedEffect(files, text) {
         if (files.isNotEmpty()) {
-            val localFiles = filesManager.createChatFilesByContents(files)
-            val contentTypes = files.mapNotNull { file ->
-                filesManager.getFileMimeType(file)
-            }
-            val parts = buildList {
-                localFiles.forEachIndexed { index, file ->
-                    val type = contentTypes.getOrNull(index)
-                    if (type?.startsWith("image/") == true) {
-                        add(UIMessagePart.Image(url = file.toString()))
-                    } else if (type?.startsWith("video/") == true) {
-                        add(UIMessagePart.Video(url = file.toString()))
-                    } else if (type?.startsWith("audio/") == true) {
-                        add(UIMessagePart.Audio(url = file.toString()))
-                    }
+            // 每条结果带着自己那一条源的 mime，按传入顺序直接归类；失败的条目为 null，不参与、也不影响别人的下标
+            val parts = filesManager.importChatFiles(files).mapNotNull { imported ->
+                val localUri = imported.localUri ?: return@mapNotNull null
+                val url = localUri.toString()
+                when {
+                    imported.mimeType.startsWith("image/") -> UIMessagePart.Image(url = url)
+                    imported.mimeType.startsWith("video/") -> UIMessagePart.Video(url = url)
+                    imported.mimeType.startsWith("audio/") -> UIMessagePart.Audio(url = url)
+                    else -> UIMessagePart.Document(
+                        url = url,
+                        fileName = imported.displayName,
+                        mime = imported.mimeType,
+                    )
                 }
             }
-            inputState.messageContent = parts
+            inputState.addContents(parts)
         }
         text?.base64Decode()?.let { decodedText ->
             if (decodedText.isNotEmpty()) {

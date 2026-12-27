@@ -118,8 +118,12 @@ class SkillManager(
             settingsStore.update { settings ->
                 settings.copy(
                     assistants = settings.assistants.map { assistant ->
-                        if (assistant.enabledSkills.contains(name)) {
-                            assistant.copy(enabledSkills = assistant.enabledSkills - name)
+                        if (name in assistant.enabledSkills || name in assistant.hiddenSkills || name in assistant.disabledSkills) {
+                            assistant.copy(
+                                enabledSkills = assistant.enabledSkills - name,
+                                hiddenSkills = assistant.hiddenSkills - name,
+                                disabledSkills = assistant.disabledSkills - name,
+                            )
                         } else {
                             assistant
                         }
@@ -143,9 +147,18 @@ class SkillManager(
             var changed = false
             val newAssistants = settings.assistants.map { assistant ->
                 val pruned = assistant.enabledSkills.filterTo(LinkedHashSet()) { it in existing }
-                if (pruned.size != assistant.enabledSkills.size) {
+                val hidden = assistant.hiddenSkills.filterTo(LinkedHashSet()) { it in existing }
+                val disabled = assistant.disabledSkills.filterTo(LinkedHashSet()) { it in existing }
+                if (pruned.size != assistant.enabledSkills.size ||
+                    hidden.size != assistant.hiddenSkills.size ||
+                    disabled.size != assistant.disabledSkills.size
+                ) {
                     changed = true
-                    assistant.copy(enabledSkills = pruned)
+                    assistant.copy(
+                        enabledSkills = pruned,
+                        hiddenSkills = hidden,
+                        disabledSkills = disabled,
+                    )
                 } else {
                     assistant
                 }
@@ -258,6 +271,7 @@ class SkillManager(
             name = name,
             description = description,
             compatibility = frontmatter["compatibility"],
+            category = frontmatter["category"]?.trim()?.takeIf { it.isNotEmpty() },
             skillDir = skillDir,
             builtin = builtin,
         )
@@ -283,6 +297,12 @@ data class SkillMetadata(
     val name: String,
     val description: String,
     val compatibility: String? = null,
+    /**
+     * 面向用户的分类，读自 SKILL.md frontmatter 的 `category`。
+     *
+     * 只用来给界面分组，**不影响 AI 看到的工具目录**；没写就是 null（界面归到「未分类」）。
+     */
+    val category: String? = null,
     val skillDir: File,
     /** 内置技能，来自 assets 解压，只读 */
     val builtin: Boolean = false,

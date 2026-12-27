@@ -42,8 +42,8 @@ enum class ToolCatalogGroup {
 /**
  * 工具管理页的一行。
  *
- * [exposure] 是**当前生效**的值；[inherited] 只有 MCP 工具才有——服务器级的三态是它的默认值，
- * 用户在工具这一级改写后 [overridden] 为 true。本地工具和技能没有继承概念，两者都是 null/false。
+ * [exposure] 是这条内容自己的三态——三态只存在内容上，没有分类/服务器的默认值或继承；
+ * 大类（MCP 服务器 / 技能分类）只有一把开/关的总闸，不在这里表达。
  */
 data class ToolCatalogEntry(
     val group: ToolCatalogGroup,
@@ -55,9 +55,6 @@ data class ToolCatalogEntry(
     /** 用户写的一行摘要；空表示还没写，检索时回退到 [description]。 */
     val summary: String = "",
     val exposure: McpExposure,
-    /** MCP 才有：不覆盖时跟随的服务器级状态。 */
-    val inherited: McpExposure? = null,
-    val overridden: Boolean = false,
     /** MCP 所属服务器显示名；其余为 null。 */
     val subgroup: String? = null,
     val serverId: Uuid? = null,
@@ -65,7 +62,8 @@ data class ToolCatalogEntry(
     val localOption: LocalToolOption? = null,
     val skillName: String? = null,
 ) {
-    val canInherit: Boolean get() = group == ToolCatalogGroup.MCP
+    /** MCP 工具支持三态（可以只放到扩散目录）；本地工具和技能在预设里只表达「给不给」。 */
+    val supportsHidden: Boolean get() = group == ToolCatalogGroup.MCP
 }
 
 /** 本地工具的中文名与一句话说明。全仓库唯一一份，界面不要再各写各的。 */
@@ -156,12 +154,11 @@ fun buildToolCatalog(
     assistant: Assistant,
     skills: List<SkillMetadata>,
 ): List<ToolCatalogEntry> = buildList {
-    // MCP：服务器级三态是工具级的默认值
+    // MCP 工具：按工具自己的三态；服务器级只有开/关，不在这里
     settings.mcpServers.forEach { server ->
         val serverName = server.commonOptions.name.ifBlank { server.id.toString() }
         server.commonOptions.tools.forEach { tool ->
             val key = mcpToolExposureKey(server.id, tool.name)
-            val override = assistant.mcpToolExposure[key]
             val entryId = catalogEntryId("mcp", key)
             add(
                 ToolCatalogEntry(
@@ -171,8 +168,6 @@ fun buildToolCatalog(
                     description = tool.description.orEmpty(),
                     summary = settings.diffusionCatalogSummaries[entryId].orEmpty(),
                     exposure = assistant.mcpToolExposureOf(server.id, tool.name, tool.exposure),
-                    inherited = tool.exposure,
-                    overridden = override != null,
                     subgroup = serverName,
                     serverId = server.id,
                     toolName = tool.name,

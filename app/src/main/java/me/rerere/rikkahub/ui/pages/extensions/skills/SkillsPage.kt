@@ -1,9 +1,15 @@
 package me.rerere.rikkahub.ui.pages.extensions.skills
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.annotation.StringRes
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -56,18 +62,24 @@ import me.rerere.rikkahub.R
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Alert01
+import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Download01
 import me.rerere.hugeicons.stroke.FileImport
+import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.hugeicons.stroke.Search01
+import me.rerere.hugeicons.stroke.Settings02
 import me.rerere.rikkahub.data.skills.InvalidSkillDir
+import me.rerere.rikkahub.data.skills.SkillCategory
+import me.rerere.rikkahub.data.skills.SkillCategoryGroup
 import me.rerere.rikkahub.data.skills.InvalidSkillReason
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.skills.SkillValidationError
 import me.rerere.rikkahub.data.skills.SkillValidationException
 import me.rerere.rikkahub.data.skills.SkillValidator
+import me.rerere.rikkahub.data.skills.groupSkillsByCategory
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -75,6 +87,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
+import me.rerere.rikkahub.ui.components.ui.RotatingChevron
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
@@ -98,6 +111,12 @@ fun SkillsPage() {
     var deleteTarget by remember { mutableStateOf<SkillMetadata?>(null) }
     var invalidDeleteTarget by remember { mutableStateOf<InvalidSkillDir?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var expandedCategories by remember { mutableStateOf(emptySet<String>()) }
+    var showCategorySheet by rememberSaveable { mutableStateOf(false) }
+    val categories by vm.skillCategories.collectAsStateWithLifecycle()
+    val skillGroups = remember(skills, categories) {
+        groupSkillsByCategory(skills, categories)
+    }
     val filteredInvalidSkillDirs = remember(invalidSkillDirs, searchQuery) {
         invalidSkillDirs.filter { it.dirName.contains(searchQuery, ignoreCase = true) }
     }
@@ -129,6 +148,11 @@ fun SkillsPage() {
             LargeFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.skills_page_title)) },
                 navigationIcon = { BackButton() },
+                actions = {
+                    IconButton(onClick = { showCategorySheet = true }) {
+                        Icon(HugeIcons.Folder01, contentDescription = "Skills 分类")
+                    }
+                },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
             )
@@ -204,12 +228,84 @@ fun SkillsPage() {
                 }
             }
 
-            items(filteredSkills, key = { it.skillDir.absolutePath }) { skill ->
-                SkillCard(
-                    skill = skill,
-                    onClick = { navController.navigate(Screen.SkillDetail(skill.name)) },
-                    onDelete = { deleteTarget = skill },
-                )
+            if (searchQuery.isBlank()) {
+                // 按分类分组：分类头可展开，展开后是原来的技能卡片；没归入任何分类的技能在最后。
+                // 展开/收起走 MotionScheme（和 McpPicker 的工具列表一致）：入场用 default 空间曲线 + 效果淡入，
+                // 出场用 fast 空间曲线 + 效果淡出；整个分组是一个 LazyColumn item，外层 animateItem 只负责
+                // 让上方分组展开时下面的分组平滑位移。
+                skillGroups.forEach { group ->
+                    item(key = "skill-group-${group.name}") {
+                        Column(
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                                placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                                fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                            )
+                        ) {
+                            SkillCategoryGroupHeader(
+                                group = group,
+                                expanded = group.name in expandedCategories,
+                                onToggle = {
+                                    expandedCategories = if (group.name in expandedCategories) {
+                                        expandedCategories - group.name
+                                    } else {
+                                        expandedCategories + group.name
+                                    }
+                                },
+                                onEdit = if (group.uncategorized) {
+                                    null
+                                } else {
+                                    {
+                                        val categoryId = categories.firstOrNull { category ->
+                                            category.name.ifBlank { "未命名分类" } == group.name
+                                        }?.id?.toString()
+                                        if (categoryId != null) {
+                                            navController.navigate(Screen.SkillCategoryEditor(categoryId))
+                                        }
+                                    }
+                                },
+                            )
+                            AnimatedVisibility(
+                                visible = group.name in expandedCategories,
+                                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                                    fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    group.skills.forEach { skill ->
+                                        SkillCard(
+                                            skill = skill,
+                                            onClick = { navController.navigate(Screen.SkillDetail(skill.name)) },
+                                            onDelete = { deleteTarget = skill },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(filteredSkills, key = { it.skillDir.absolutePath }) { skill ->
+                    Box(
+                        Modifier.animateItem(
+                            fadeInSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                            placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                            fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        )
+                    ) {
+                        SkillCard(
+                            skill = skill,
+                            onClick = { navController.navigate(Screen.SkillDetail(skill.name)) },
+                            onDelete = { deleteTarget = skill },
+                        )
+                    }
+                }
             }
 
             // 空目录、缺少 SKILL.md 等无法识别的目录不会出现在技能列表里，单独列出供清理
@@ -222,6 +318,17 @@ fun SkillsPage() {
                 }
             }
         }
+    }
+
+    if (showCategorySheet) {
+        SkillCategorySheet(
+            categories = categories,
+            onDismiss = { showCategorySheet = false },
+            onOpenCategory = { categoryId ->
+                showCategorySheet = false
+                navController.navigate(Screen.SkillCategoryEditor(categoryId))
+            },
+        )
     }
 
     if (showImportSheet) {
@@ -305,6 +412,115 @@ fun SkillsPage() {
         onDismiss = { invalidDeleteTarget = null },
     ) {
         Text(stringResource(R.string.skills_page_delete_dir_message, invalidDeleteTarget?.dirName.orEmpty()))
+    }
+}
+
+/** 分组头：分类名 + 数量 + 展开箭头；用户分类带一个编辑按钮（进 SkillCategoryEditorPage）。 */
+@Composable
+private fun SkillCategoryGroupHeader(
+    group: SkillCategoryGroup,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onEdit: (() -> Unit)?,
+) {
+    Surface(
+        onClick = onToggle,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = CustomColors.listItemColors.containerColor,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = if (onEdit != null) 4.dp else 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CardGroupIcon(HugeIcons.Folder01)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = group.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${group.skills.size} 个技能",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (onEdit != null) {
+                IconButton(onClick = onEdit) {
+                    Icon(HugeIcons.Settings02, contentDescription = "编辑分类")
+                }
+            }
+            RotatingChevron(expanded = expanded, size = 18.dp)
+        }
+    }
+}
+
+/** Skills 分类管理：列出分类（点进去编辑），最后一行「添加分类」。 */
+@Composable
+private fun SkillCategorySheet(
+    categories: List<SkillCategory>,
+    onDismiss: () -> Unit,
+    onOpenCategory: (String) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Skills 分类",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            )
+            Text(
+                text = "分类在扩展管理里有一把总闸：关掉只是暂时暂停整个分类，成员各自的三态原样保留。分类只影响技能，不进 AI 的工具目录。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            CardGroup {
+                categories.forEach { category ->
+                    item(
+                        onClick = { onOpenCategory(category.id.toString()) },
+                        leadingContent = {
+                            CardGroupIcon(
+                                icon = HugeIcons.Folder01,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        },
+                        headlineContent = { Text(category.name.ifBlank { "未命名分类" }) },
+                        supportingContent = { Text("${category.members.size} 个技能") },
+                        trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = "编辑分类") },
+                    )
+                }
+                item(
+                    onClick = { onOpenCategory("new") },
+                    leadingContent = {
+                        CardGroupIcon(
+                            icon = HugeIcons.Add01,
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                    },
+                    headlineContent = { Text("添加分类") },
+                )
+            }
+        }
     }
 }
 
