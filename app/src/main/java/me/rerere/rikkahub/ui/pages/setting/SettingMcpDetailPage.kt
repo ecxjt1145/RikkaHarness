@@ -45,9 +45,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -79,13 +76,13 @@ import me.rerere.hugeicons.stroke.Tools
 import me.rerere.hugeicons.stroke.View
 import me.rerere.hugeicons.stroke.ViewOff
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpTool
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceShellStatus
+import me.rerere.rikkahub.ui.components.ai.ExposureStatePill
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.PagerTabs
@@ -346,36 +343,16 @@ private fun McpCommonOptionsConfigure(
             .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 三态：彻底关闭 / 隐藏 / 对 AI 开放
+        // 三态已按助手调整（助手设置 → MCP），这里只读展示当前状态，不再提供编辑
         FormItem(
             label = {
                 Text(stringResource(R.string.mcp_exposure_title))
             },
             description = {
-                Text(stringResource(R.string.mcp_exposure_desc))
+                Text(stringResource(R.string.mcp_exposure_readonly_desc))
             }
         ) {
-            McpExposureSelector(
-                exposure = config.commonOptions.exposure,
-                onExposureChange = { exposure ->
-                    update(
-                        when (config) {
-                            is McpServerConfig.SseTransportServer -> config.copy(
-                                commonOptions = config.commonOptions.withExposure(exposure)
-                            )
-
-                            is McpServerConfig.StreamableHTTPServer -> config.copy(
-                                commonOptions = config.commonOptions.withExposure(exposure)
-                            )
-
-                            is McpServerConfig.StdioServer -> config.copy(
-                                commonOptions = config.commonOptions.withExposure(exposure)
-                            )
-                        }
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            ExposureStatePill(exposure = config.commonOptions.exposure)
         }
 
         HorizontalDivider()
@@ -705,6 +682,14 @@ private fun McpToolsConfigure(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        item {
+            Text(
+                text = stringResource(R.string.setting_mcp_page_tools_readonly_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         if (mcpManager.getClient(config) == null) {
             item {
                 Text(stringResource(R.string.setting_mcp_page_tools_unavailable_message))
@@ -713,7 +698,6 @@ private fun McpToolsConfigure(
         items(config.commonOptions.tools) { tool ->
             McpToolCard(
                 tool = tool,
-                onExposureChange = { onToolChange(tool.withExposure(it)) },
                 onNeedsApprovalChange = { onToolChange(tool.copy(needsApproval = it)) },
             )
         }
@@ -723,7 +707,6 @@ private fun McpToolsConfigure(
 @Composable
 private fun McpToolCard(
     tool: McpTool,
-    onExposureChange: (McpExposure) -> Unit,
     onNeedsApprovalChange: (Boolean) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -763,14 +746,13 @@ private fun McpToolCard(
                     )
                 }
             }
-            // 第二行：需要审批 + 三态（彻底关闭 / 隐藏 / 对 AI 开放）
+            // 第二行：需要审批 + 只读的三态胶囊（三态按助手在助手设置里调整）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    modifier = Modifier.weight(0.45f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -785,11 +767,8 @@ private fun McpToolCard(
                         size = SwitchSize.Small
                     )
                 }
-                McpExposureSelector(
-                    exposure = tool.exposure,
-                    onExposureChange = onExposureChange,
-                    modifier = Modifier.weight(0.55f),
-                )
+                Spacer(Modifier.weight(1f))
+                ExposureStatePill(exposure = tool.exposure)
             }
             // 展开后显示描述和参数
             if (expanded) {
@@ -1078,36 +1057,6 @@ private fun McpStdioConfigure(
                         Text(stringResource(R.string.setting_mcp_page_stdio_namespace_pid_desc))
                     },
                     singleLine = true,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun McpExposureSelector(
-    exposure: McpExposure,
-    onExposureChange: (McpExposure) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    SingleChoiceSegmentedButtonRow(modifier = modifier) {
-        McpExposure.entries.forEachIndexed { index, value ->
-            SegmentedButton(
-                selected = exposure == value,
-                onClick = { onExposureChange(value) },
-                shape = SegmentedButtonDefaults.itemShape(index, McpExposure.entries.size),
-            ) {
-                Text(
-                    text = stringResource(
-                        when (value) {
-                            McpExposure.DISABLED -> R.string.mcp_exposure_disabled
-                            McpExposure.HIDDEN -> R.string.mcp_exposure_hidden
-                            McpExposure.EXPOSED -> R.string.mcp_exposure_exposed
-                        }
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

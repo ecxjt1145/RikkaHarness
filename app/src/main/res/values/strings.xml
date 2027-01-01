@@ -777,6 +777,7 @@
   <string name="setting_mcp_page_streamable_http_url_placeholder">https://example.com/mcp</string>
   <string name="setting_mcp_page_title">MCP</string>
   <string name="setting_mcp_page_tools">Tools</string>
+  <string name="setting_mcp_page_tools_readonly_hint">Tool exposure (Exposed / Diffusion / Off) is read-only here; adjust it per assistant in Assistant settings → MCP.</string>
   <string name="setting_mcp_page_tools_unavailable_message">Cannot view tool list when adding MCP Server, please check back after adding</string>
   <string name="setting_mcp_page_transport_type">Transport Type</string>
   <string name="setting_mcp_page_transport_type_desc">Select the transport protocol type for the MCP server</string>
@@ -1800,6 +1801,7 @@
   <string name="skill_exposure_exposed">Exposed</string>
   <string name="mcp_exposure_title">AI exposure</string>
   <string name="mcp_exposure_desc">Off disconnects the server. Hidden keeps it connected and discoverable through Diffusion mode. Exposed adds its tools to the normal tool list.</string>
+  <string name="mcp_exposure_readonly_desc">Read-only: exposure (Exposed / Diffusion / Off) is now adjusted per assistant in Assistant settings → MCP and can no longer be edited here.</string>
   <string name="mcp_exposure_disabled">Off</string>
   <string name="mcp_exposure_hidden">Hidden</string>
   <string name="mcp_exposure_exposed">Exposed</string>
