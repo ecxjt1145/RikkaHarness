@@ -2,6 +2,13 @@ package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.draw.alpha
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -76,6 +83,8 @@ import me.rerere.hugeicons.stroke.Tools
 import me.rerere.hugeicons.stroke.View
 import me.rerere.hugeicons.stroke.ViewOff
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.mcp.withEnabled
+import me.rerere.rikkahub.data.ai.mcp.McpExposure
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpTool
@@ -83,6 +92,10 @@ import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.rikkahub.ui.components.ai.ExposureStatePill
+import me.rerere.rikkahub.ui.components.ai.stepUp
+import me.rerere.rikkahub.ui.components.ai.stepDown
+import me.rerere.rikkahub.ui.components.ai.ExposureSelectionBar
+import me.rerere.rikkahub.ui.components.ai.ExposurePill
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.PagerTabs
@@ -131,7 +144,7 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                         draft.clone(
                             commonOptions = server.commonOptions.copy(
                                 enable = draft.commonOptions.enable,
-                                hidden = draft.commonOptions.hidden,
+                                hidden = false,
                                 name = draft.commonOptions.name,
                                 headers = draft.commonOptions.headers,
                             )
@@ -171,6 +184,24 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                                         it
                                     }
                                 }
+                            )
+                        )
+                    } else {
+                        server
+                    }
+                }
+            )
+        }
+    }
+
+    val onToolsChange = { transform: (List<McpTool>) -> List<McpTool> ->
+        vm.updateSettings { latest ->
+            latest.copy(
+                mcpServers = latest.mcpServers.map { server ->
+                    if (server.id == id) {
+                        server.clone(
+                            commonOptions = server.commonOptions.copy(
+                                tools = transform(server.commonOptions.tools)
                             )
                         )
                     } else {
@@ -231,7 +262,9 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                     McpDetailTab.TOOLS -> {
                         McpToolsConfigure(
                             config = config,
+                            paused = !config.commonOptions.enable,
                             onToolChange = onToolChange,
+                            onToolsChange = onToolsChange,
                         )
                     }
                 }
@@ -343,17 +376,21 @@ private fun McpCommonOptionsConfigure(
             .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 三态已按助手调整（助手设置 → MCP），这里只读展示当前状态，不再提供编辑
+        // 服务器自身的总开关：普通开关（开 = 连接并同步；关 = 暂停整台服务器，工具三态原样保留）
         FormItem(
             label = {
-                Text(stringResource(R.string.mcp_exposure_title))
+                Text(stringResource(R.string.setting_mcp_page_enable))
             },
             description = {
-                Text(stringResource(R.string.mcp_exposure_readonly_desc))
+                Text(stringResource(R.string.setting_mcp_page_enable_desc))
+            },
+            tail = {
+                Switch(
+                    checked = config.commonOptions.enable,
+                    onCheckedChange = { enabled -> update(config.withEnabled(enabled)) },
+                )
             }
-        ) {
-            ExposureStatePill(exposure = config.commonOptions.exposure)
-        }
+        )
 
         HorizontalDivider()
 
@@ -673,32 +710,120 @@ private fun McpCommonOptionsConfigure(
 @Composable
 private fun McpToolsConfigure(
     config: McpServerConfig,
+    paused: Boolean,
     onToolChange: (McpTool) -> Unit,
+    onToolsChange: ((List<McpTool>) -> List<McpTool>) -> Unit,
 ) {
     val mcpManager = koinInject<McpManager>()
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        item {
-            Text(
-                text = stringResource(R.string.setting_mcp_page_tools_readonly_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        if (mcpManager.getClient(config) == null) {
-            item {
-                Text(stringResource(R.string.setting_mcp_page_tools_unavailable_message))
+    // 多选：长按工具进入，交互和上划栏的 MCP 管理模块（McpPicker）一致；批量操作在底部面板
+    var selectMode by remember { mutableStateOf(false) }
+    var selectedTools by remember { mutableStateOf(emptySet<String>()) }
+
+    fun exitSelection() {
+        selectMode = false
+        selectedTools = emptySet()
+    }
+
+    fun updateSelected(transform: (McpExposure) -> McpExposure) {
+        if (selectedTools.isEmpty()) return
+        onToolsChange { tools ->
+            tools.map { tool ->
+                if (tool.name in selectedTools) {
+                    tool.withExposure(transform(tool.exposure))
+                } else {
+                    tool
+                }
             }
         }
-        items(config.commonOptions.tools) { tool ->
-            McpToolCard(
-                tool = tool,
-                onNeedsApprovalChange = { onToolChange(tool.copy(needsApproval = it)) },
+    }
+
+    val showBar = selectMode && selectedTools.isNotEmpty()
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = 16.dp,
+                end = 16.dp,
+                bottom = if (showBar) 16.dp + 200.dp else 16.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            item(key = "tools-hint") {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.setting_mcp_page_tools_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (paused) {
+                        Text(
+                            text = stringResource(R.string.setting_mcp_page_tools_paused_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (mcpManager.getClient(config) == null) {
+                item {
+                    Text(stringResource(R.string.setting_mcp_page_tools_unavailable_message))
+                }
+            }
+            items(config.commonOptions.tools, key = { it.name }) { tool ->
+                McpToolCard(
+                    tool = tool,
+                    paused = paused,
+                    selectionMode = selectMode,
+                    selected = tool.name in selectedTools,
+                    onClick = {
+                        if (selectMode) {
+                            selectedTools = if (tool.name in selectedTools) {
+                                selectedTools - tool.name
+                            } else {
+                                selectedTools + tool.name
+                            }
+                            if (selectedTools.isEmpty()) exitSelection()
+                        }
+                    },
+                    onLongClick = {
+                        if (!selectMode) {
+                            selectMode = true
+                            selectedTools = setOf(tool.name)
+                        } else {
+                            selectedTools = selectedTools + tool.name
+                        }
+                    },
+                    onExposureChange = { exposure ->
+                        onToolChange(tool.withExposure(exposure))
+                    },
+                    onNeedsApprovalChange = { needsApproval ->
+                        onToolChange(tool.copy(needsApproval = needsApproval))
+                    },
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showBar,
+            enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } +
+                fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            ExposureSelectionBar(
+                count = selectedTools.size,
+                unitLabel = "工具",
+                onStepDown = { updateSelected { it.stepDown() } },
+                onStepUp = { updateSelected { it.stepUp() } },
+                onSetAll = { exposure -> updateSelected { exposure } },
+                onExit = { exitSelection() },
             )
         }
     }
@@ -707,18 +832,39 @@ private fun McpToolsConfigure(
 @Composable
 private fun McpToolCard(
     tool: McpTool,
+    paused: Boolean,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onExposureChange: (McpExposure) -> Unit,
     onNeedsApprovalChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
     Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (paused && !selectionMode) 0.55f else 1f),
         colors = CardDefaults.cardColors(
-            containerColor = CustomColors.listItemColors.containerColor
+            containerColor = if (selected) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                CustomColors.listItemColors.containerColor
+            }
         )
     ) {
         Column(
             modifier = Modifier
                 .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
                 .fillMaxWidth()
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -728,6 +874,9 @@ private fun McpToolCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (selectionMode) {
+                    Checkbox(checked = selected, onCheckedChange = null)
+                }
                 Text(
                     text = tool.name,
                     style = MaterialTheme.typography.titleMedium,
@@ -746,7 +895,7 @@ private fun McpToolCard(
                     )
                 }
             }
-            // 第二行：需要审批 + 只读的三态胶囊（三态按助手在助手设置里调整）
+            // 第二行：需要审批 + 三态胶囊（和上划栏的 MCP 管理模块用同一套三态控件）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -764,11 +913,20 @@ private fun McpToolCard(
                     Switch(
                         checked = tool.needsApproval,
                         onCheckedChange = onNeedsApprovalChange,
-                        size = SwitchSize.Small
+                        size = SwitchSize.Small,
+                        enabled = !selectionMode,
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                ExposureStatePill(exposure = tool.exposure)
+                // 多选时状态照常显示（只读胶囊），选的时候不用猜这条现在是什么状态
+                if (selectionMode) {
+                    ExposureStatePill(exposure = tool.exposure)
+                } else {
+                    ExposurePill(
+                        exposure = tool.exposure,
+                        onSelect = onExposureChange,
+                    )
+                }
             }
             // 展开后显示描述和参数
             if (expanded) {

@@ -60,6 +60,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
@@ -78,6 +79,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.graphicsLayer
@@ -376,6 +378,14 @@ fun McpPicker(
                 val status by mcpManager.getStatus(server).collectAsStateWithLifecycle(McpStatus.Idle)
                 val serverEnabled = assistant.mcpServerEnabled(server.id)
                 val expanded = server.id in expandedServers
+                // 多选时宿主（服务器头）的全局框选状态：点一下选中/取消本服务器下全部工具
+                val toolKeys = remember(server.id, server.commonOptions.tools) {
+                    server.commonOptions.tools.mapTo(LinkedHashSet()) { tool ->
+                        mcpToolExposureKey(server.id, tool.name)
+                    }
+                }
+                val selectedCount = toolKeys.count { it in selectedTools }
+                val allSelected = toolKeys.isNotEmpty() && selectedCount == toolKeys.size
                 val interactionSource = remember { MutableInteractionSource() }
                 val pressed by interactionSource.collectIsPressedAsState()
                 val pressScale by animateFloatAsState(
@@ -400,7 +410,7 @@ fun McpPicker(
                             },
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        // 整个服务器头部区域都可点击展开，开关自己会消费点击
+                        // 整个服务器头部区域都可点：平时展开/收起；多选时 = 对本服务器下所有工具全局框选
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -408,10 +418,21 @@ fun McpPicker(
                                     interactionSource = interactionSource,
                                     indication = LocalIndication.current,
                                 ) {
-                                    expandedServers = if (expanded) {
-                                        expandedServers - server.id
+                                    if (selectMode) {
+                                        if (toolKeys.isNotEmpty()) {
+                                            selectedTools = if (allSelected) {
+                                                selectedTools - toolKeys
+                                            } else {
+                                                selectedTools + toolKeys
+                                            }
+                                            if (selectedTools.isEmpty()) exitSelection()
+                                        }
                                     } else {
-                                        expandedServers + server.id
+                                        expandedServers = if (expanded) {
+                                            expandedServers - server.id
+                                        } else {
+                                            expandedServers + server.id
+                                        }
                                     }
                                 },
                             verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -420,6 +441,16 @@ fun McpPicker(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
+                                if (selectMode) {
+                                    TriStateCheckbox(
+                                        state = when {
+                                            allSelected -> ToggleableState.On
+                                            selectedCount > 0 -> ToggleableState.Indeterminate
+                                            else -> ToggleableState.Off
+                                        },
+                                        onClick = null,
+                                    )
+                                }
                                 McpStatusIcon(status)
                                 Text(
                                     text = server.commonOptions.name,
@@ -447,7 +478,11 @@ fun McpPicker(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    text = mcpStatusLabel(status) + if (!serverEnabled) " · 已暂停" else "",
+                                    text = buildString {
+                                        append(mcpStatusLabel(status))
+                                        if (!serverEnabled) append(" · 已暂停")
+                                        if (selectMode) append(" · 已选 $selectedCount/${toolKeys.size}")
+                                    },
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -455,18 +490,21 @@ fun McpPicker(
                                     modifier = Modifier.weight(1f),
                                 )
                                 // 服务器只有一个开/关：关掉只是暂停整个服务器，工具自己的三态不动
-                                Switch(
-                                    checked = serverEnabled,
-                                    onCheckedChange = { enabled ->
-                                        onUpdateAssistant(assistant.withMcpServerEnabled(server.id, enabled))
-                                        if (!enabled) {
-                                            server.commonOptions.tools
-                                                .map { tool -> "mcp__${server.commonOptions.name}__${tool.name}" }
-                                                .filter { it in mountedDiffusionTools }
-                                                .forEach { toolName -> onSetDiffusionToolMounted(toolName, false) }
-                                        }
-                                    },
-                                )
+                                // 多选时让位给宿主框选（头部整行点击 = 全选/取消本服务器全部工具）
+                                if (!selectMode) {
+                                    Switch(
+                                        checked = serverEnabled,
+                                        onCheckedChange = { enabled ->
+                                            onUpdateAssistant(assistant.withMcpServerEnabled(server.id, enabled))
+                                            if (!enabled) {
+                                                server.commonOptions.tools
+                                                    .map { tool -> "mcp__${server.commonOptions.name}__${tool.name}" }
+                                                    .filter { it in mountedDiffusionTools }
+                                                    .forEach { toolName -> onSetDiffusionToolMounted(toolName, false) }
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
 

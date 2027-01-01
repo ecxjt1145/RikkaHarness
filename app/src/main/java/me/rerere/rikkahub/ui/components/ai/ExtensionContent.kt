@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -59,6 +60,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.state.ToggleableState
 import kotlin.uuid.Uuid
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
@@ -155,21 +157,35 @@ fun LazyListScope.skillExtensionItems(
     selectedSkillNames: Set<String> = emptySet(),
     onSkillLongPress: (String) -> Unit = {},
     onToggleSkillSelected: (String) -> Unit = {},
+    onToggleSkillGroupSelected: (Set<String>) -> Unit = {},
     onManage: (() -> Unit)?,
     colors: ListItemColors,
 ) {
     val groups = groupSkillsByCategory(skills, skillCategories)
     groups.forEach { group ->
         val enabled = categoryEnabledOf(group.id)
+        val groupSelectedCount = if (selectionMode) {
+            group.skills.count { it.name in selectedSkillNames }
+        } else {
+            0
+        }
         item(key = "skill-category-${group.name}") {
             Box(Modifier.animateItem()) {
                 SkillCategoryHeader(
                     name = group.name,
                     count = group.skills.size,
                     enabled = enabled,
-                    selectedCount = if (selectionMode) group.skills.count { it.name in selectedSkillNames } else 0,
+                    selectedCount = groupSelectedCount,
+                    selectionMode = selectionMode,
                     expanded = group.name in expandedCategories,
-                    onClick = { onToggleCategory(group.name) },
+                    // 多选时点宿主（分类头）= 对本分类下所有技能全局框选 / 取消
+                    onClick = {
+                        if (selectionMode) {
+                            onToggleSkillGroupSelected(group.skills.mapTo(HashSet()) { it.name })
+                        } else {
+                            onToggleCategory(group.name)
+                        }
+                    },
                     onEnabledChange = { onCategoryEnabledChange(group.id, it) },
                 )
             }
@@ -213,6 +229,7 @@ private fun SkillCategoryHeader(
     count: Int,
     enabled: Boolean,
     selectedCount: Int,
+    selectionMode: Boolean,
     expanded: Boolean,
     onClick: () -> Unit,
     onEnabledChange: (Boolean) -> Unit,
@@ -228,6 +245,16 @@ private fun SkillCategoryHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (selectionMode) {
+                TriStateCheckbox(
+                    state = when {
+                        count > 0 && selectedCount == count -> ToggleableState.On
+                        selectedCount > 0 -> ToggleableState.Indeterminate
+                        else -> ToggleableState.Off
+                    },
+                    onClick = null,
+                )
+            }
             Column(Modifier.weight(1f)) {
                 Text(text = name, style = MaterialTheme.typography.titleSmall)
                 Text(
@@ -240,7 +267,10 @@ private fun SkillCategoryHeader(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(checked = enabled, onCheckedChange = onEnabledChange)
+            // 多选时总闸开关让位给宿主框选（头部整行点击 = 全选/取消本分类全部技能）
+            if (!selectionMode) {
+                Switch(checked = enabled, onCheckedChange = onEnabledChange)
+            }
             RotatingChevron(expanded = expanded, size = 16.dp)
         }
     }

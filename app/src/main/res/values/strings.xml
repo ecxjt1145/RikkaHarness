@@ -754,7 +754,7 @@
   <string name="setting_mcp_page_custom_headers_desc">Add custom HTTP headers for MCP server requests</string>
   <string name="setting_mcp_page_delete_header">Delete Header</string>
   <string name="setting_mcp_page_enable">Enable</string>
-  <string name="setting_mcp_page_enable_desc">Whether to enable this MCP server</string>
+  <string name="setting_mcp_page_enable_desc">Whether this MCP server is enabled. Off pauses the whole server: no connection or sync, tool states are kept</string>
   <string name="setting_mcp_page_header_name">Header Name</string>
   <string name="setting_mcp_page_header_name_placeholder">e.g.: Authorization</string>
   <string name="setting_mcp_page_header_value">Header Value</string>
@@ -777,7 +777,8 @@
   <string name="setting_mcp_page_streamable_http_url_placeholder">https://example.com/mcp</string>
   <string name="setting_mcp_page_title">MCP</string>
   <string name="setting_mcp_page_tools">Tools</string>
-  <string name="setting_mcp_page_tools_readonly_hint">Tool exposure (Exposed / Diffusion / Off) is read-only here; adjust it per assistant in Assistant settings → MCP.</string>
+  <string name="setting_mcp_page_tools_hint">Tool states: Exposed / Diffusion / Off. Long-press a tool to multi-select and batch adjust; tap the pill to switch one tool.</string>
+  <string name="setting_mcp_page_tools_paused_hint">Server master switch is off: not connected or synced. Tool states are kept and take effect once switched on.</string>
   <string name="setting_mcp_page_tools_unavailable_message">Cannot view tool list when adding MCP Server, please check back after adding</string>
   <string name="setting_mcp_page_transport_type">Transport Type</string>
   <string name="setting_mcp_page_transport_type_desc">Select the transport protocol type for the MCP server</string>
@@ -1801,7 +1802,6 @@
   <string name="skill_exposure_exposed">Exposed</string>
   <string name="mcp_exposure_title">AI exposure</string>
   <string name="mcp_exposure_desc">Off disconnects the server. Hidden keeps it connected and discoverable through Diffusion mode. Exposed adds its tools to the normal tool list.</string>
-  <string name="mcp_exposure_readonly_desc">Read-only: exposure (Exposed / Diffusion / Off) is now adjusted per assistant in Assistant settings → MCP and can no longer be edited here.</string>
   <string name="mcp_exposure_disabled">Off</string>
   <string name="mcp_exposure_hidden">Hidden</string>
   <string name="mcp_exposure_exposed">Exposed</string>

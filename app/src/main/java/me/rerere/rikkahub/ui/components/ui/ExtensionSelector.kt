@@ -378,6 +378,14 @@ fun ExtensionSelector(
                                         selectedSkills = if (name in selectedSkills) selectedSkills - name else selectedSkills + name
                                         if (selectedSkills.isEmpty()) exitSkillSelection()
                                     },
+                                    onToggleSkillGroupSelected = { names ->
+                                        selectedSkills = if (names.isNotEmpty() && names.all { it in selectedSkills }) {
+                                            selectedSkills - names
+                                        } else {
+                                            selectedSkills + names
+                                        }
+                                        if (selectedSkills.isEmpty()) exitSkillSelection()
+                                    },
                                     onManage = onNavigateToSkills,
                                     colors = itemColors,
                                 )

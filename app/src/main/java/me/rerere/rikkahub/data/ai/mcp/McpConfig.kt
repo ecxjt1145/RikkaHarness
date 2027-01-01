@@ -21,29 +21,18 @@ enum class McpExposure {
 
 @Serializable
 data class McpCommonOptions(
+    /** 服务器总开关（大类总闸）：关掉只是暂停整台服务器，不连接也不影响工具各自的三态。 */
     val enable: Boolean = true,
     /**
-     * 兼容旧配置保留 [enable]：enable=true 且 hidden=true 表示中间态“隐藏”。
-     * 使用 [exposure] / [withExposure] 读写三态，避免 UI 到处拼 Boolean。
+     * 旧版本服务器级“隐藏”状态的遗留字段，只为反序列化兼容保留。
+     * 服务器现在只有开 / 关，三态只存在每条工具上；归一化时会清成 false。
      */
     val hidden: Boolean = false,
     val name: String = "",
     val headers: List<Pair<String, String>> = emptyList(),
     val tools: List<McpTool> = emptyList(),
     val oauth: McpOAuthState? = null,
-) {
-    val exposure: McpExposure
-        get() = when {
-            !enable -> McpExposure.DISABLED
-            hidden -> McpExposure.HIDDEN
-            else -> McpExposure.EXPOSED
-        }
-
-    fun withExposure(value: McpExposure): McpCommonOptions = copy(
-        enable = value != McpExposure.DISABLED,
-        hidden = value == McpExposure.HIDDEN,
-    )
-}
+)
 
 /**
  * OAuth 2.1 授权状态，遵循 MCP 授权规范 (2025-11-25)。
@@ -190,10 +179,11 @@ val McpServerConfig.serverUrl: String
         is McpServerConfig.StdioServer -> ""
     }
 
-/** 当前 MCP Server 的工具是否应该进入普通 AI 工具列表。 */
-val McpServerConfig.exposesTools: Boolean
-    get() = commonOptions.enable && !commonOptions.hidden
-
-/** 当前工具是否对普通 AI 工具列表可见；服务器隐藏会覆盖工具自身状态。 */
-val McpTool.isExposed: Boolean
-    get() = enable && !hidden
+/**
+ * 服务器自身的总开关（只有开 / 关，没有三态）。
+ *
+ * 关掉只是暂停整台服务器：不连接、不同步；服务器里每条工具的三态原样保留。
+ * 同时把旧数据可能残留的服务器级 `hidden` 清成 false。
+ */
+fun McpServerConfig.withEnabled(enabled: Boolean): McpServerConfig =
+    clone(commonOptions = commonOptions.copy(enable = enabled, hidden = false))

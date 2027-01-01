@@ -747,7 +747,7 @@
   <string name="setting_mcp_page_custom_headers_desc">为MCP服务器请求添加自定义HTTP头</string>
   <string name="setting_mcp_page_delete_header">删除请求头</string>
   <string name="setting_mcp_page_enable">启用</string>
-  <string name="setting_mcp_page_enable_desc">是否启用此MCP服务器</string>
+  <string name="setting_mcp_page_enable_desc">是否启用此 MCP 服务器；关闭后暂停整台服务器，不连接、不同步，工具三态原样保留</string>
   <string name="setting_mcp_page_header_name">请求头名称</string>
   <string name="setting_mcp_page_header_name_placeholder">例如：Authorization</string>
   <string name="setting_mcp_page_header_value">请求头值</string>
@@ -770,7 +770,8 @@
   <string name="setting_mcp_page_streamable_http_url_placeholder">https://example.com/mcp</string>
   <string name="setting_mcp_page_title">MCP</string>
   <string name="setting_mcp_page_tools">工具</string>
-  <string name="setting_mcp_page_tools_readonly_hint">工具三态（开放 / 扩散 / 关闭）只读展示；按助手的调整请到「助手设置 → MCP」。</string>
+  <string name="setting_mcp_page_tools_hint">工具三态：开放 / 扩散 / 关闭。长按工具可多选批量调整；点胶囊可单独切换。</string>
+  <string name="setting_mcp_page_tools_paused_hint">服务器总开关已关闭：不连接、不同步，工具三态原样保留，打开总开关后生效。</string>
   <string name="setting_mcp_page_tools_unavailable_message">添加MCP Server时无法查看工具列表，请添加完后再来查看</string>
   <string name="setting_mcp_page_transport_type">传输类型</string>
   <string name="setting_mcp_page_transport_type_desc">选择MCP服务器的传输协议类型</string>
@@ -1803,7 +1804,6 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="skill_exposure_exposed">开放</string>
   <string name="mcp_exposure_title">AI 暴露状态</string>
   <string name="mcp_exposure_desc">彻底关闭会断开服务器；隐藏仍保持连接并可被扩散模式查询；开放会把工具加入普通工具列表。</string>
-  <string name="mcp_exposure_readonly_desc">只读展示：三态（开放 / 扩散 / 关闭）已改为按助手在「助手设置 → MCP」里调整，这里不再修改。</string>
   <string name="mcp_exposure_disabled">关闭</string>
   <string name="mcp_exposure_hidden">隐藏</string>
   <string name="mcp_exposure_exposed">开放</string>

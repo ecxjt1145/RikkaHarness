@@ -116,6 +116,14 @@ internal fun Settings.withoutInvalidReferences(): Settings {
                     .filterTo(LinkedHashSet()) { it in validSkillCategoryIds },
             )
         },
+        // 服务器级三态已取消：旧数据残留的 commonOptions.hidden 清掉（服务器只剩开 / 关）
+        mcpServers = settings.mcpServers.map { server ->
+            if (server.commonOptions.hidden) {
+                server.clone(commonOptions = server.commonOptions.copy(hidden = false))
+            } else {
+                server
+            }
+        },
         ttsProviders = settings.ttsProviders.distinctBy { it.id },
         asrProviders = asrProviders,
         selectedASRProviderId = settings.selectedASRProviderId
